@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -9,7 +10,8 @@ from datetime import date
 
 from calc import Series
 
-TIMEOUT = 40
+TIMEOUT = 30          # 연결·한 번 읽기 제한(초)
+REQUEST_DEADLINE = 60  # 요청 하나 전체 제한(초): 서버가 응답을 아주 느리게 흘려보내도 여기서 끊는다
 UA = "econ-dashboard/1.0 (personal use)"
 
 
@@ -20,8 +22,14 @@ class SourceError(Exception):
 def _get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
+        deadline = time.monotonic() + REQUEST_DEADLINE
+        chunks = []
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.loads(r.read().decode("utf-8"))
+            while chunk := r.read(65536):
+                chunks.append(chunk)
+                if time.monotonic() > deadline:
+                    raise SourceError(f"응답이 너무 느림({REQUEST_DEADLINE}초 초과)")
+        return json.loads(b"".join(chunks).decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
         try:

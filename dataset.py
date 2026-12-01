@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +17,7 @@ from sources import SourceError, fetch_ecos, fetch_fred
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
 _lock = threading.Lock()
+VERBOSE = bool(os.environ.get("GITHUB_ACTIONS"))  # GitHub에서는 지표별 진행 상황을 기록
 CACHE_VERSION = 12  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
 
 
@@ -64,8 +66,11 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
                 raw[sid] = fake[sid]
                 sample_ids.append(sid)
                 continue
+            t0 = time.time()
             try:
                 raw[sid] = jobs[sid].result()
+                if VERBOSE:
+                    print(f"  받음 {sid}: {len(raw[sid])}개 ({time.time() - t0:.1f}초 대기)", flush=True)
             except Exception as e:  # noqa: BLE001 — 어떤 실패든 화면은 계속 보여준다
                 msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
                 errors.append({"id": sid, "name": spec["name"], "message": msg})
