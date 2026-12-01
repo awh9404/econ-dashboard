@@ -1,0 +1,80 @@
+"""정적 사이트 만들기 (GitHub Pages용). 실행: python build.py  →  site/ 폴더
+
+- API 키: 환경변수 ECOS_API_KEY / FRED_API_KEY (GitHub Actions에서는 Secrets로 넘김),
+  없으면 config.json에서 읽는다.
+- 지난번에 만든 사이트의 cache.json(PREV_CACHE_URL)을 받아 두었다가, 이번에 못 받은 지표는 그 값으로 채운다.
+- 결과물: site/index.html, app.js, style.css, data.json(화면용), cache.json(다음 실행용 원자료)
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+import dataset
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "site"
+
+
+def load_keys() -> dict:
+    cfg = {}
+    cfg_path = ROOT / "config.json"
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    return {
+        "ecos_api_key": os.environ.get("ECOS_API_KEY") or cfg.get("ecos_api_key", ""),
+        "fred_api_key": os.environ.get("FRED_API_KEY") or cfg.get("fred_api_key", ""),
+    }
+
+
+def load_prev() -> dict | None:
+    url = os.environ.get("PREV_CACHE_URL")
+    if url:
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                prev = json.loads(r.read().decode("utf-8"))
+            print(f"이전 캐시 불러옴: {url}")
+            return prev if prev.get("version") == dataset.CACHE_VERSION else None
+        except Exception as e:  # noqa: BLE001 — 첫 배포 등에는 없을 수 있음
+            print(f"이전 캐시 없음({e}), 새로 받습니다.")
+            return None
+    return dataset.load_cache()
+
+
+def main() -> int:
+    keys = load_keys()
+    if not (keys["ecos_api_key"] and keys["fred_api_key"]):
+        print("API 키가 없습니다. ECOS_API_KEY / FRED_API_KEY를 설정하세요.", file=sys.stderr)
+        return 1
+
+    cache = dataset.collect(keys, load_prev())
+    cache["version"] = dataset.CACHE_VERSION
+    out = dataset.build(cache)
+    for e in out["errors"]:
+        print(f"[받기 실패] {e['name']}: {e['message']}")
+    if out["mode"] != "live":
+        # 이전 값도 없어서 샘플로 채워진 지표가 있으면 배포하지 않는다 (가짜 숫자가 올라가지 않게)
+        print("일부 지표가 샘플 데이터라서 배포를 중단합니다.", file=sys.stderr)
+        return 1
+
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    shutil.copytree(ROOT / "static", OUT)
+    index = (OUT / "index.html").read_text(encoding="utf-8")
+    index = index.replace('<script src="app.js" defer></script>',
+                          '<script>window.STATIC_DATA_URL = "data.json";</script>\n'
+                          '<script src="app.js" defer></script>', 1)
+    (OUT / "index.html").write_text(index, encoding="utf-8")
+    (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    (OUT / "cache.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    (OUT / ".nojekyll").write_text("", encoding="utf-8")
+    print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

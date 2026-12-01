@@ -1,0 +1,78 @@
+"""받아올 원자료 정의. 지표를 추가·삭제하려면 RAW 목록을 고치면 된다.
+
+ECOS 코드는 ECOS API(StatisticTableList / StatisticItemList)로 2026-11~12 조회해 확인함.
+"""
+from datetime import date
+
+# 통화량(M1·M2)을 뺀 나머지 지표는 이 날짜부터 받는다.
+START = date(2020, 1, 1)
+# 통화량은 받을 수 있는 전체 기간(2003.10~)을 받는다 (장기 평균 계산용).
+FULL_START = date(1960, 1, 1)
+# 주담대 금리·가산금리는 이 날짜부터 (ECOS 주담대 금리는 실제로 2001.09부터 있음).
+MORTGAGE_START = date(2001, 1, 1)
+
+# source: "ecos" | "fred"
+# freq: D(일) / M(월) / Q(분기)
+# full: True면 전체 기간, start가 있으면 그 날짜부터, 둘 다 없으면 START부터
+# factor: 단위 환산 배수
+
+
+def ecos(stat, freq, item, **kw):
+    return {"source": "ecos", "stat": stat, "freq": freq, "item": item, **kw}
+
+
+def fred(series_id, freq, **kw):
+    return {"source": "fred", "series_id": series_id, "freq": freq, **kw}
+
+
+RAW = {
+    # ── 한국 주요 지표
+    "kr_base_rate": ecos("722Y001", "D", "0101000", name="한국은행 기준금리", unit="%"),
+    "kr_usdkrw": ecos("731Y001", "D", "0000001", name="원/달러 환율", unit="원"),
+    "kr_ktb10": ecos("817Y002", "D", "010210000", name="국고채 10년", unit="%"),
+    "kr_fx_reserves": ecos("732Y001", "M", "99", name="외환보유액", unit="억달러",
+                           factor=1 / 100_000),  # 천달러 → 억달러
+
+    "kr_mortgage": ecos("121Y006", "M", "BECBLA0302", start=MORTGAGE_START,
+                        name="주택담보대출 금리(신규)", unit="%"),
+    # 가산금리 계산용 기준금리(일별, 2001~). 화면의 기준금리 카드·차트는 위 kr_base_rate(2020~)를 쓴다.
+    "kr_base_rate_long": ecos("722Y001", "D", "0101000", start=MORTGAGE_START,
+                              name="한국은행 기준금리", unit="%"),
+
+    # ── 통화량 (평잔, 단위 십억원, 2003.10~)
+    # 2026.1 개편: 신 M2는 수익증권 제외. 구 M2(수익증권 포함)는 같은 표의 [참고] 항목으로 병행 공표.
+    # M1은 개편 대상이 아니라 하나뿐.
+    "m1_nsa": ecos("161Y002", "M", "BBLA00", full=True, name="M1 원계열", unit="십억원"),
+    "m1_sa": ecos("161Y001", "M", "BBLS00", full=True, name="M1 계절조정", unit="십억원"),
+    "m2_nsa_new": ecos("161Y006", "M", "BBHA00", full=True, name="신 M2 원계열", unit="십억원"),
+    "m2_sa_new": ecos("161Y005", "M", "BBHS00", full=True, name="신 M2 계절조정", unit="십억원"),
+    "m2_nsa_old": ecos("161Y006", "M", "BBHA16", full=True, name="구 M2 원계열", unit="십억원"),
+    "m2_sa_old": ecos("161Y005", "M", "BBHS11", full=True, name="구 M2 계절조정", unit="십억원"),
+    # 과거 통계(구지표, ~2004.09, 평잔 원계열). 장기 M1/M2 비율의 1986.01~2004.09 구간에 사용.
+    # 과거 M1은 현재 M1과 정의가 달라(약 15% 큼) 2004.10에 수준이 끊긴다 (보정하지 않음).
+    "m1_nsa_hist": ecos("101Y019", "M", "BBLA00", full=True, name="M1 원계열(과거 통계)", unit="십억원"),
+    "m2_nsa_hist": ecos("101Y004", "M", "BBHA00", full=True, name="M2 원계열(과거 통계)", unit="십억원"),
+
+    # ── 집값: KB 주택매매가격지수 서울 아파트 (1986.01~, 2026.01=100)
+    "kr_house_seoul_apt": ecos("901Y062", "M", "P63ACA", full=True, name="KB 서울 아파트 매매가격지수",
+                               unit="지수"),
+
+    # ── 미국
+    # 미국 기준금리 = 연방기금금리 목표범위(일별). FEDFUNDS(월평균 실효금리)는 다음 달 초에야 나와서 대신 사용.
+    "us_fed_upper": fred("DFEDTARU", "D", name="미국 기준금리(상단)", unit="%"),
+    "us_fed_lower": fred("DFEDTARL", "D", name="미국 기준금리(하단)", unit="%"),
+    "us_ust10": fred("DGS10", "D", name="미국채 10년", unit="%"),
+}
+
+# ── 대출행태서베이 (국내은행, 분기). 신용위험은 가계가 일반/주택 구분 없이 '가계' 하나.
+SURVEY_GROUPS = {
+    "total": ("종합", "AA", "BB", "CC"),
+    "large": ("대기업", "AA01", "BB01", "CC01"),
+    "sme": ("중소기업", "AA02", "BB02", "CC02"),
+    "hh_housing": ("가계주택", "AA04", "BB03", "CC04"),
+    "hh_general": ("가계일반", "AA03", "BB03", "CC03"),
+}
+for _g, (_label, _att, _risk, _dem) in SURVEY_GROUPS.items():
+    RAW[f"svy_attitude_{_g}"] = ecos("514Y001", "Q", _att, name=f"대출태도({_label})", unit="지수")
+    RAW[f"svy_risk_{_g}"] = ecos("514Y002", "Q", _risk, name=f"신용위험({_label})", unit="지수")
+    RAW[f"svy_demand_{_g}"] = ecos("514Y003", "Q", _dem, name=f"대출수요({_label})", unit="지수")

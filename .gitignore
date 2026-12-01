@@ -1,0 +1,6 @@
+# API 키가 들어 있으니 절대 올리지 않는다
+config.json
+cache/
+site/
+__pycache__/
+*.tmp

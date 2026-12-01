@@ -1,0 +1,53 @@
+# 경제지표 대시보드를 매일 새로 만들어 GitHub Pages에 올린다.
+name: 경제지표 사이트 갱신
+
+on:
+  schedule:
+    - cron: "0 22 * * *"   # 매일 07:00 (한국 시간)
+    - cron: "0 9 * * *"    # 매일 18:00 (한국 시간)
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: 단위 테스트
+        run: python -m unittest discover -s tests
+      - name: 데이터 받아 사이트 만들기
+        env:
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          PREV_CACHE_URL: ${{ steps.pages.outputs.base_url }}/cache.json
+        run: python build.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

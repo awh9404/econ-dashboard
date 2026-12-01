@@ -1,0 +1,129 @@
+"""API 키가 없을 때 화면을 확인하기 위한 가짜(샘플) 원자료. 실제 값이 아님."""
+from __future__ import annotations
+
+import math
+import random
+from datetime import date, timedelta
+
+from calc import Series, shift_month
+from indicators import MORTGAGE_START, RAW, START
+
+
+def _weekdays(start: date, end: date):
+    d = start
+    while d <= end:
+        if d.weekday() < 5:
+            yield d
+        d += timedelta(days=1)
+
+
+def _months(start_ym: str, end_ym: str):
+    ym = start_ym
+    while ym <= end_ym:
+        yield ym
+        ym = shift_month(ym, 1)
+
+
+def _step(schedule: list[tuple[str, float]], d: str) -> float:
+    v = schedule[0][1]
+    for since, val in schedule:
+        if d >= since:
+            v = val
+    return v
+
+
+KR_BASE = [("2000-01-01", 1.5), ("2017-11-30", 1.5), ("2018-11-30", 1.75), ("2019-07-18", 1.5),
+           ("2019-10-16", 1.25), ("2020-03-17", 0.75), ("2020-05-28", 0.5), ("2021-08-26", 0.75),
+           ("2021-11-25", 1.0), ("2022-01-14", 1.25), ("2022-04-14", 1.5), ("2022-05-26", 1.75),
+           ("2022-07-13", 2.25), ("2022-08-25", 2.5), ("2022-10-12", 3.0), ("2022-11-24", 3.25),
+           ("2023-01-13", 3.5), ("2024-10-11", 3.25), ("2024-11-28", 3.0), ("2025-02-25", 2.75),
+           ("2025-05-29", 2.5)]
+US_FF = [("2000-01-01", 0.4), ("2017-01-01", 0.65), ("2018-01-01", 1.4), ("2019-01-01", 2.4),
+         ("2019-09-01", 1.9), ("2020-04-01", 0.05), ("2022-04-01", 0.33), ("2022-07-01", 1.68),
+         ("2022-10-01", 3.08), ("2023-02-01", 4.57), ("2023-08-01", 5.33), ("2024-10-01", 4.83),
+         ("2025-01-01", 4.33), ("2025-10-01", 4.09), ("2025-12-01", 3.64)]
+
+
+def _walk(rng, n, start, vol, lo, hi, pull=0.01, mean=None):
+    mean = start if mean is None else mean
+    v, out = start, []
+    for _ in range(n):
+        v += rng.gauss(0, vol) + (mean - v) * pull
+        v = min(max(v, lo), hi)
+        out.append(v)
+    return out
+
+
+def generate(today: date | None = None) -> dict[str, Series]:
+    today = today or date.today()
+    rng = random.Random(42)
+    start = START
+    days = list(_weekdays(start, today))
+    cur_ym = today.strftime("%Y-%m")
+    last_ym = shift_month(cur_ym, -2)  # 월 지표는 보통 1~2달 늦게 발표
+    raw: dict[str, Series] = {}
+
+    raw["kr_base_rate"] = [(d.isoformat(), _step(KR_BASE, d.isoformat())) for d in days]
+    raw["kr_usdkrw"] = list(zip((d.isoformat() for d in days),
+                                (round(v, 1) for v in _walk(rng, len(days), 1150, 6, 1050, 1480, 0.002, 1300))))
+    raw["kr_ktb10"] = list(zip((d.isoformat() for d in days),
+                               (round(v, 3) for v in _walk(rng, len(days), 2.3, 0.03, 1.3, 4.6, 0.003, 2.9))))
+    raw["us_ust10"] = list(zip((d.isoformat() for d in days),
+                               (round(v, 2) for v in _walk(rng, len(days), 2.4, 0.04, 0.6, 5.0, 0.002, 3.4))))
+
+    months = list(_months(start.strftime("%Y-%m"), last_ym))
+    raw["kr_fx_reserves"] = [(f"{m}-01", round(v, 1)) for m, v in
+                             zip(months, _walk(rng, len(months), 3850, 25, 3700, 4400, 0.02, 4150))]
+    raw["kr_base_rate_long"] = [(d.isoformat(), _step(KR_BASE, d.isoformat()))
+                                for d in _weekdays(MORTGAGE_START, today)]
+    base_m = {}
+    for d, v in raw["kr_base_rate_long"]:
+        base_m.setdefault(d[:7], v)
+    raw["kr_mortgage"] = [(f"{m}-01", round(base_m.get(m, 2.5) + 1.6 + rng.gauss(0, 0.15), 2))
+                          for m in _months("2001-09", last_ym)]
+    raw["us_fed_upper"] = [(d.isoformat(), _step(US_FF, d.isoformat()) + 0.25) for d in days]
+    raw["us_fed_lower"] = [(d.isoformat(), _step(US_FF, d.isoformat())) for d in days]
+
+    def money(first_ym, end_ym, lvl0, growth, wiggle):
+        sa, nsa = [], []
+        lvl = lvl0
+        for i, m in enumerate(_months(first_ym, end_ym)):
+            g = growth + wiggle * math.sin(i / 30) + rng.gauss(0, 0.002)
+            lvl *= 1 + g / 12
+            season = 1 + 0.012 * math.sin(int(m[5:7]) / 12 * 2 * math.pi)
+            sa.append((f"{m}-01", round(lvl, 1)))
+            nsa.append((f"{m}-01", round(lvl * season, 1)))
+        return sa, nsa
+
+    raw["m1_sa"], raw["m1_nsa"] = money("2003-10", last_ym, 290_000, 0.075, 0.05)
+    raw["m2_sa_new"], raw["m2_nsa_new"] = money("2003-10", last_ym, 900_000, 0.068, 0.025)
+    # 구 M2 = 신 M2 + 수익증권(시간이 갈수록 비중 증가)
+    for k in ("sa", "nsa"):
+        raw[f"m2_{k}_old"] = [(d, round(v * (1.03 + 0.07 * i / len(raw[f"m2_{k}_new"])), 1))
+                              for i, (d, v) in enumerate(raw[f"m2_{k}_new"])]
+    # 과거 통계(1986.01~2004.09)
+    _, raw["m2_nsa_hist"] = money("1986-01", "2004-09", 75_000, 0.13, 0.04)
+    raw["m1_nsa_hist"] = [(d, round(v * (0.30 + 0.04 * math.sin(i / 25)), 1))
+                          for i, (d, v) in enumerate(raw["m2_nsa_hist"])]
+    # KB 서울 아파트 매매가격지수(2026.01=100)
+    lvl, apt = 14.0, []
+    for i, m in enumerate(_months("1986-01", shift_month(cur_ym, -1))):
+        lvl *= 1 + (0.055 + 0.08 * math.sin(i / 40)) / 12 + rng.gauss(0, 0.003)
+        apt.append((f"{m}-01", lvl))
+    k = 100 / dict(apt).get(f"{today.year}-01-01", apt[-1][1])
+    raw["kr_house_seoul_apt"] = [(d, round(v * k, 2)) for d, v in apt]
+
+    # 대출행태서베이: START ~ 이번 분기(전망)
+    quarters = []
+    y, q = START.year, (START.month - 1) // 3 + 1
+    while (y, q) <= (today.year, (today.month - 1) // 3 + 1):
+        quarters.append(f"{y}-{(q - 1) * 3 + 1:02d}-01")
+        q += 1
+        if q > 4:
+            y, q = y + 1, 1
+    for key in RAW:
+        if key.startswith("svy_"):
+            base = {"attitude": 0, "risk": 15, "demand": 15}[key.split("_")[1]]
+            raw[key] = [(d, round(v)) for d, v in
+                        zip(quarters, _walk(rng, len(quarters), base, 7, -50, 50, 0.15, base))]
+    return raw

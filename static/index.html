@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>경제지표</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>경제지표</h1>
+  <div class="status">
+    <span id="badge" class="badge" hidden>샘플 데이터</span>
+    <span id="updated">불러오는 중…</span>
+    <button id="refresh" type="button">지금 새로고침</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h2 id="hero-title">한·미 기준금리</h2>
+      <dl class="hero-figures">
+        <div><dt>한국은행 기준금리</dt><dd id="hero-kr">–</dd></div>
+        <div><dt>미국 기준금리(목표범위)</dt><dd id="hero-us">–</dd></div>
+        <div class="gap"><dt>격차 (한국 − 미국 상단)</dt><dd id="hero-gap">–</dd></div>
+      </dl>
+    </div>
+    <div class="hero-chart"><canvas id="chart-hero" aria-label="한국 기준금리와 미국 기준금리 추이"></canvas></div>
+  </section>
+
+  <section class="tiles" aria-label="최신 값">
+    <h2 class="row-title kr">한국</h2>
+    <div class="tile-row" id="tiles-kr"></div>
+    <h2 class="row-title us">미국</h2>
+    <div class="tile-row" id="tiles-us"></div>
+  </section>
+
+  <section class="panel bond" aria-labelledby="bond-title">
+    <div class="panel-head">
+      <h2 id="bond-title">한·미 10년 국채 금리</h2>
+      <div class="seg" id="bond-range" role="group" aria-label="기간">
+        <button data-y="1">1년</button><button data-y="3">3년</button><button data-y="5">5년</button><button data-y="0" class="on">전체(2020~)</button>
+      </div>
+    </div>
+    <div class="chart-box tall"><canvas id="chart-bond" aria-label="한국 국고채 10년과 미국채 10년 금리 비교"></canvas></div>
+    <p class="note" id="bond-note"></p>
+  </section>
+
+  <section class="panel longrun" aria-labelledby="long-title">
+    <div class="panel-head">
+      <h2 id="long-title">M1/M2 비율 (단기유동자금 비율)</h2>
+      <div class="controls">
+        <div class="seg" id="long-basis" role="group" aria-label="M2 기준">
+          <button data-b="old" class="on">구 M2(1986~)</button><button data-b="new">신 M2(2003.10~)</button>
+        </div>
+        <div class="seg" id="long-avg" role="group" aria-label="평균 기간">
+          <button data-a="all" class="on">전체 평균</button><button data-a="10">최근 10년 평균</button>
+        </div>
+        <label class="check"><input type="checkbox" id="long-house" checked> 서울 아파트 매매지수</label>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-long" aria-label="M1/M2 비율 장기 추이와 서울 아파트 매매지수"></canvas></div>
+    <p class="note" id="long-note"></p>
+  </section>
+
+  <section class="deep" aria-labelledby="deep-title">
+    <div class="deep-head">
+      <h2 id="deep-title">한국 통화·신용</h2>
+      <div class="seg" id="basis" role="group" aria-label="M2 기준">
+        <button data-b="new" class="on">신 M2(수익증권 제외)</button>
+        <button data-b="old">구 M2(수익증권 포함)</button>
+        <button data-b="both">둘 다</button>
+      </div>
+    </div>
+
+    <div class="deep-grid">
+      <article class="panel wide">
+        <div class="panel-head">
+          <h3>통화량 증가율</h3>
+          <div class="seg" id="money-kind" role="group" aria-label="증가율 종류">
+            <button data-k="yoy" class="on">전년동월비(원계열)</button>
+            <button data-k="mom">전월비(계절조정)</button>
+          </div>
+        </div>
+        <div class="chart-box"><canvas id="chart-money"></canvas></div>
+        <p class="note" id="money-note"></p>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <h3>대출행태서베이 (국내은행)</h3>
+          <div class="seg" id="svy-group" role="group" aria-label="차주 구분">
+            <button data-g="total" class="on">종합</button><button data-g="large">대기업</button>
+            <button data-g="sme">중소기업</button><button data-g="hh_housing">가계주택</button>
+            <button data-g="hh_general">가계일반</button>
+          </div>
+        </div>
+        <div class="chart-box"><canvas id="chart-survey"></canvas></div>
+        <p class="note">0보다 크면 대출수요 증가, 대출태도 완화, 신용위험 증가. 점선은 이번 분기 전망치. 가계 신용위험은 일반·주택 구분 없이 같은 값.</p>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <h3>주택담보대출 금리와 가산금리</h3>
+          <div class="seg" id="mort-range" role="group" aria-label="기간">
+            <button data-y="3">3년</button><button data-y="5">5년</button><button data-y="10">10년</button><button data-y="0" class="on">전체(2001~)</button>
+          </div>
+        </div>
+        <div class="chart-box"><canvas id="chart-mortgage"></canvas></div>
+        <p class="note">가산금리 = 예금은행 주담대 금리(신규취급액) − 기준금리 월평균. 주담대 금리 통계는 2001.09부터 있습니다.</p>
+      </article>
+
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>출처: 한국은행 경제통계시스템(ECOS), 미국 세인트루이스 연준 FRED. 증가율·비율·가산금리는 원자료로 계산한 값입니다.</p>
+  <div id="errors" class="errors" hidden></div>
+</footer>
+</body>
+</html>
