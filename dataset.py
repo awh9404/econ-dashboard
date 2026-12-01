@@ -16,7 +16,7 @@ from sources import SourceError, fetch_ecos, fetch_fred
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
 _lock = threading.Lock()
-CACHE_VERSION = 10  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
+CACHE_VERSION = 12  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
 
 
 # ── 수집 ────────────────────────────────────────────────────────────
@@ -126,6 +126,7 @@ def build(cache: dict, today: date | None = None) -> dict:
                     "points": [[d, v] for d, v in points]}
 
     for sid in ("kr_base_rate", "kr_usdkrw", "kr_ktb10", "kr_fx_reserves", "kr_mortgage",
+                "kr_usdkrw_m_long", "kr_fx_reserves_long",
                 "us_fed_upper", "us_fed_lower", "us_ust10"):
         put(sid, raw[sid], _meta(sid), [sid])
 

@@ -66,7 +66,7 @@ def fetch_ecos(key: str, stat: str, freq: str, item: str, start: date, end: date
     s = 1
     while True:
         parts = ["StatisticSearch", key, "json", "kr", s, s + ECOS_PAGE - 1, stat, freq,
-                 _ecos_period(freq, start), _ecos_period(freq, end), item]
+                 _ecos_period(freq, start), _ecos_period(freq, end), *item.split("/")]
         url = ECOS_BASE + "/" + "/".join(urllib.parse.quote(str(p), safe="") for p in parts)
         data = _get_json(url)
         if "StatisticSearch" not in data:

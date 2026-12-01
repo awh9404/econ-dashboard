@@ -72,6 +72,8 @@ class CollectTest(unittest.TestCase):
         self.assertIn("2004-10-01", long_)
         self.assertEqual(len(long_), len(s["m1m2_long"]["points"]))  # 겹치는 달 중복 없음
         self.assertEqual(s["kr_house_seoul_apt"]["points"][0][0], "1986-01-01")
+        self.assertEqual(s["kr_usdkrw_m_long"]["points"][0][0], "1990-03-01")  # 종가 통계 시작
+        self.assertEqual(s["kr_fx_reserves_long"]["points"][0][0], "1986-01-01")
         self.assertGreaterEqual(s["kr_usdkrw"]["points"][0][0], "2020-01-01")  # 나머지는 2020~
         self.assertGreaterEqual(s["svy_demand_total"]["points"][0][0], "2020-01-01")
         self.assertLess(s["kr_mortgage_spread"]["points"][0][0], "2002")  # 가산금리는 2001년부터

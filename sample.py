@@ -105,6 +105,12 @@ def generate(today: date | None = None) -> dict[str, Series]:
     _, raw["m2_nsa_hist"] = money("1986-01", "2004-09", 75_000, 0.13, 0.04)
     raw["m1_nsa_hist"] = [(d, round(v * (0.30 + 0.04 * math.sin(i / 25)), 1))
                           for i, (d, v) in enumerate(raw["m2_nsa_hist"])]
+    fx_months = list(_months("1986-01", last_ym))
+    close_months = list(_months("1990-03", last_ym))
+    raw["kr_usdkrw_m_long"] = [(f"{m}-01", round(v, 2)) for m, v in
+                               zip(close_months, _walk(rng, len(close_months), 700, 18, 680, 1700, 0.01, 1150))]
+    raw["kr_fx_reserves_long"] = [(f"{m}-01", round(30 + 4300 * (i / len(fx_months)) ** 1.6, 1))
+                                  for i, m in enumerate(fx_months)]
     # KB 서울 아파트 매매가격지수(2026.01=100)
     lvl, apt = 14.0, []
     for i, m in enumerate(_months("1986-01", shift_month(cur_ym, -1))):

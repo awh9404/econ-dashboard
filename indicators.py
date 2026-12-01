@@ -8,6 +8,8 @@ from datetime import date
 START = date(2020, 1, 1)
 # 통화량은 받을 수 있는 전체 기간(2003.10~)을 받는다 (장기 평균 계산용).
 FULL_START = date(1960, 1, 1)
+# 환율·외환보유액 장기 차트는 이 날짜부터.
+FX_LONG_START = date(1986, 1, 1)
 # 주담대 금리·가산금리는 이 날짜부터 (ECOS 주담대 금리는 실제로 2001.09부터 있음).
 MORTGAGE_START = date(2001, 1, 1)
 
@@ -52,6 +54,14 @@ RAW = {
     # 과거 M1은 현재 M1과 정의가 달라(약 15% 큼) 2004.10에 수준이 끊긴다 (보정하지 않음).
     "m1_nsa_hist": ecos("101Y019", "M", "BBLA00", full=True, name="M1 원계열(과거 통계)", unit="십억원"),
     "m2_nsa_hist": ecos("101Y004", "M", "BBHA00", full=True, name="M2 원계열(과거 통계)", unit="십억원"),
+
+    # ── 환율·외환보유액 장기 (월별). 위 kr_usdkrw/kr_fx_reserves(2020~)는 카드용.
+    # 환율: 원/달러 종가(15:30)의 월말 값 (종가 통계는 1990.03부터)
+    "kr_usdkrw_m_long": ecos("731Y006", "M", "0000003/0000200", start=FX_LONG_START,
+                             name="원/달러 환율(종가, 월말)", unit="원"),
+    # 외환보유액 중 '외환'(유가증권·예치금) 항목만. 금·SDR·IMF포지션 제외 (합계는 위 kr_fx_reserves)
+    "kr_fx_reserves_long": ecos("732Y001", "M", "04", start=FX_LONG_START, name="외환보유액 중 외환",
+                                unit="억달러", factor=1 / 100_000),
 
     # ── 집값: KB 주택매매가격지수 서울 아파트 (1986.01~, 2026.01=100)
     "kr_house_seoul_apt": ecos("901Y062", "M", "P63ACA", full=True, name="KB 서울 아파트 매매가격지수",

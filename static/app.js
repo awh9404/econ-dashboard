@@ -26,7 +26,7 @@ const DELTA_LABEL = { D: "전일 대비", M: "전월 대비", Q: "전분기 대�
 
 const state = {
   data: null,
-  bondYears: 0,   // 0 = 전체(2020~)
+  bondYears: 0, fxYears: 0,   // 0 = 전체(2020~)
   basis: "new", moneyKind: "yoy", longBasis: "old", longAvg: "all", longHouse: true, group: "total", mortYears: 0,
 };
 const charts = {};
@@ -209,6 +209,39 @@ function renderBond() {
     "아래 분홍 막대가 0보다 아래면 미국 금리가 더 높다는 뜻입니다.";
 }
 
+/* ── 원/달러 환율과 외환보유액 (1986~) ───────────── */
+const FX_REF = 1300;  // 환율 기준선(원). 바꾸고 싶으면 이 숫자만 고치면 됨
+function renderFx() {
+  const y = state.fxYears;
+  const fx = lastYears(S("kr_usdkrw_m_long").points, y), res = lastYears(S("kr_fx_reserves_long").points, y);
+  const amber = css("--accent3");
+  const sets = [
+    line("원/달러 환율 (종가 월말, 왼쪽)", fx, css("--up"), { unit: "원", borderWidth: 2, yAxisID: "y" }),
+    line("외환보유액 중 외환 (오른쪽)", res, amber, { unit: "억달러", borderWidth: 1.6, yAxisID: "y1",
+      fill: { target: "origin" }, backgroundColor: alpha(amber, 0.18) }),
+  ];
+  // 1,300원 기준선 (그래프 전체 폭)
+  const span = [fx[0][0], res[0][0]].sort()[0], end = [fx.at(-1)[0], res.at(-1)[0]].sort().at(-1);
+  sets.push(line("기준 1,300원", [[span, FX_REF], [end, FX_REF]], css("--ink"),
+                 { unit: "원", borderWidth: 1.2, borderDash: [6, 4], yAxisID: "y" }));
+  const opts = baseOptions({ freq: "M", y1: true, yUnit: "원", y1Unit: "억달러" });
+  opts.scales.y.ticks.callback = (v) => v.toLocaleString("ko-KR") + "원";
+  opts.scales.y1.ticks.callback = (v) => v.toLocaleString("ko-KR") + "억$";
+  opts.scales.y1.beginAtZero = true;
+  opts.layout = { padding: { top: 34 } };
+  opts.plugins.legend.position = "bottom";
+  opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
+  if (charts["chart-fx"]) charts["chart-fx"].destroy();
+  charts["chart-fx"] = new Chart(document.getElementById("chart-fx"),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines] });
+  const f = fx.at(-1), r = res.at(-1);
+  const peak = fx.reduce((m, p) => (p[1] > m[1] ? p : m));
+  $("#fx-note").textContent =
+    `최신 환율 ${fmt(f[1], "원")}(${fmtDate(f[0], "M")} 말 종가), 외환보유액 중 외환 ${fmt(r[1], "억달러")}(${fmtDate(r[0], "M")} 말). ` +
+    `이 기간 환율 최고치 ${fmt(peak[1], "원")}(${fmtDate(peak[0], "M")} 말). ` +
+    "환율은 원/달러 종가(15:30)의 월말 값으로 1990.03부터 있습니다. 외환보유액은 금·SDR·IMF포지션을 뺀 외환(유가증권·예치금) 항목입니다. 한국은행 ECOS.";
+}
+
 /* ── 통화량 ───────────────────────────────────────── */
 function bases() { return state.basis === "both" ? ["new", "old"] : [state.basis]; }
 const BASIS_LABEL = { new: "신", old: "구" };
@@ -259,7 +292,8 @@ const eventLines = {
       ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
       const y = a.top - (i % 2 ? 4 : 20);  // 가까운 사건끼리 겹치지 않게 두 줄로 번갈아
       ctx.fillStyle = opts.muted;
-      ctx.fillText(`${d.slice(0, 4)} ${name}`, px, y);
+      // 좁은 화면(휴대폰 등)에서는 글자가 겹치므로 연도만
+      ctx.fillText(a.right - a.left < 700 ? d.slice(0, 4) : `${d.slice(0, 4)} ${name}`, px, y);
     });
     if (opts.breakAt) {
       const px = x.getPixelForValue(new Date(opts.breakAt).getTime());
@@ -376,7 +410,7 @@ function renderStatus() {
   } else box.hidden = true;
 }
 function renderAll() {
-  renderStatus(); renderHero(); renderTiles(); renderBond();
+  renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
   renderLong(); renderMoney(); renderSurvey(); renderMortgage();
 }
 
@@ -410,6 +444,7 @@ function seg(sel, key, attr, render, parse = (v) => v) {
 
 document.addEventListener("DOMContentLoaded", () => {
   seg("#bond-range", "bondYears", "y", renderBond, Number);
+  seg("#fx-range", "fxYears", "y", renderFx, Number);
   seg("#basis", "basis", "b", renderMoney);
   seg("#money-kind", "moneyKind", "k", renderMoney);
   seg("#long-basis", "longBasis", "b", renderLong);
