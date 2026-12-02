@@ -114,6 +114,21 @@ def get(config: dict, force: bool = False) -> dict:
         return build(cache)
 
 
+def load_patch(path: Path) -> dict[str, float]:
+    """'YYYY-MM,값' 형식 CSV(# 주석 허용) → {'YYYY-MM-01': 값}. 파일이 없으면 빈 dict."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#") or ln.startswith("month"):
+            continue
+        m, v = ln.split(",")
+        out[m.strip() + "-01"] = float(v)
+    return out
+
+
 # ── 화면용 데이터 ────────────────────────────────────────────────────
 def _meta(sid: str) -> dict:
     s = RAW[sid]
@@ -162,9 +177,23 @@ def build(cache: dict, today: date | None = None) -> dict:
     cur = calc.ratio_pct(raw["m1_nsa"], raw["m2_nsa_old"])
     break_at = calc.shift_month(calc.month_key(hist[-1][0]), 1) + "-01" if hist else None
     long_ = [p for p in hist] + [p for p in cur if break_at is None or p[0] >= break_at]
+    # 2004.10~2007.03: 예전 기준 M1(MMF 일부 포함)이 ECOS에 없어 참고 그래프에서 읽은 값으로 채운다
+    patch = load_patch(ROOT / "data" / "m1m2_old_2004_2007.csv")
+    patched = None
+    if patch:
+        long_ = [(d, patch.get(d, v)) for d, v in long_]
+        patched = [min(patch), max(patch)]
+        break_at = calc.shift_month(calc.month_key(patched[1]), 1) + "-01"
     put("m1m2_long", long_,
-        {"name": "M1/구 M2 비율", "unit": "%", "freq": "M", "source": calc_src, "break_at": break_at},
+        {"name": "M1/구 M2 비율", "unit": "%", "freq": "M", "source": calc_src, "break_at": break_at,
+         "patched": patched},
         ["m1_nsa", "m2_nsa_old", "m1_nsa_hist", "m2_nsa_hist"])
+    # 장기(신 M2): 신 M2는 2003.10부터만 있으므로 그 전은 같은 과거 통계(1986.01~2003.09)로 잇는다.
+    new = calc.ratio_pct(raw["m1_nsa"], raw["m2_nsa_new"])
+    nb = new[0][0] if new else None
+    put("m1m2_long_new", [p for p in hist if nb is None or p[0] < nb] + new,
+        {"name": "M1/신 M2 비율", "unit": "%", "freq": "M", "source": calc_src, "break_at": nb},
+        ["m1_nsa", "m2_nsa_new", "m1_nsa_hist", "m2_nsa_hist"])
     put("kr_house_seoul_apt", raw["kr_house_seoul_apt"],
         {**_meta("kr_house_seoul_apt"), "source": "한국은행 ECOS (KB국민은행)"}, ["kr_house_seoul_apt"])
 

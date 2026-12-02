@@ -67,7 +67,14 @@ class CollectTest(unittest.TestCase):
         # 장기 M1/구 M2: 과거 통계(~2004.09) + 현재 통계(2004.10~)를 한 줄로
         long_ = dict(s["m1m2_long"]["points"])
         self.assertEqual(s["m1m2_long"]["points"][0][0], "1986-01-01")
-        self.assertEqual(s["m1m2_long"]["break_at"], "2004-10-01")
+        # 2004.10~2007.03은 참고 그래프 값으로 채우고, 현재 통계는 2007.04부터
+        self.assertEqual(s["m1m2_long"]["patched"], ["2004-10-01", "2007-03-01"])
+        self.assertEqual(s["m1m2_long"]["break_at"], "2007-04-01")
+        self.assertAlmostEqual(dict(s["m1m2_long"]["points"])["2005-03-01"], 34.19)
+        # 신 M2도 1986.01부터: 과거 통계(~2003.09) + 신 M2(2003.10~)
+        self.assertEqual(s["m1m2_long_new"]["points"][0][0], "1986-01-01")
+        self.assertEqual(s["m1m2_long_new"]["break_at"], "2003-10-01")
+        self.assertEqual(len({d for d, _ in s["m1m2_long_new"]["points"]}), len(s["m1m2_long_new"]["points"]))
         self.assertIn("2004-09-01", long_)
         self.assertIn("2004-10-01", long_)
         self.assertEqual(len(long_), len(s["m1m2_long"]["points"]))  # 겹치는 달 중복 없음

@@ -85,16 +85,53 @@ function movingAvg(points, n) {
 }
 
 /* ── 차트 공통 ─────────────────────────────────────── */
+/* 마우스 위치에서 '선마다 가장 가까운 점'을 고른다.
+   일별·월별 선이 섞여 있어도 각 선의 그 시점 값을 한꺼번에 보여주기 위해. */
+function setupHover() {
+  Chart.Interaction.modes.nearestEach = (chart, e) => {
+    const pos = Chart.helpers.getRelativePosition(e, chart);
+    const items = [];
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden || ds.noHover || !meta.data.length) return;
+      // x 좌표로 이진 탐색
+      let lo = 0, hi = meta.data.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; (meta.data[mid].x < pos.x ? (lo = mid) : (hi = mid)); }
+      const idx = Math.abs(meta.data[lo].x - pos.x) <= Math.abs(meta.data[hi].x - pos.x) ? lo : hi;
+      const el = meta.data[idx];
+      if (Math.abs(el.x - pos.x) <= 30) items.push({ element: el, datasetIndex: di, index: idx });
+    });
+    return items;
+  };
+  // 세로 기준선
+  Chart.register({
+    id: "crosshair",
+    afterDatasetsDraw(chart) {
+      const act = chart.tooltip?.getActiveElements?.() || [];
+      if (!act.length) return;
+      const { ctx, chartArea: a } = chart;
+      const x = act[0].element.x;
+      ctx.save();
+      ctx.strokeStyle = alpha(css("--muted"), 0.55);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke();
+      ctx.restore();
+    },
+  });
+}
+
 function baseOptions({ freq = "M", y1 = false, yUnit = "", y1Unit = "" } = {}) {
   const ink = css("--ink"), muted = css("--muted"), rule = css("--rule");
   const tickFmt = (unit) => (v) => unit === "%" || unit === "%p" ? v + (unit === "%p" ? "%p" : "%") : v.toLocaleString("ko-KR");
   const o = {
     responsive: true, maintainAspectRatio: false, animation: false,
-    interaction: { mode: "index", intersect: false },
+    interaction: { mode: "nearestEach", intersect: false },
+    hover: { mode: "nearestEach", intersect: false },
     plugins: {
-      legend: { labels: { color: ink, boxWidth: 14, boxHeight: 2, font: { family: "Pretendard Variable, sans-serif" },
+      legend: { labels: { color: ink, usePointStyle: true, pointStyle: "circle", boxWidth: 8, boxHeight: 8, padding: 16,
+                          font: { family: "Pretendard Variable, sans-serif", size: 12 },
                           filter: (item, data) => !data.datasets[item.datasetIndex].hideLegend } },
-      tooltip: {
+      tooltip: { cornerRadius: 10, padding: 10, usePointStyle: true, boxPadding: 4,
         callbacks: {
           title: (items) => items.length ? fmtDate(items[0].raw.x, freq) : "",
           label: (it) => `${it.dataset.label}: ${fmt(it.parsed.y, it.dataset.unit)}`,
@@ -104,7 +141,7 @@ function baseOptions({ freq = "M", y1 = false, yUnit = "", y1Unit = "" } = {}) {
     scales: {
       x: { type: "time", ticks: { color: muted, maxRotation: 0, autoSkipPadding: 18 }, grid: { display: false },
            time: { tooltipFormat: "yyyy-MM-dd", displayFormats: { year: "yyyy", month: "yy.MM", quarter: "yy.MM", day: "MM.dd" } } },
-      y: { position: "left", ticks: { color: muted, callback: tickFmt(yUnit) }, grid: { color: rule } },
+      y: { position: "left", ticks: { color: muted, callback: tickFmt(yUnit) }, grid: { color: rule }, border: { display: false } },
     },
   };
   if (y1) o.scales.y1 = { position: "right", ticks: { color: muted, callback: tickFmt(y1Unit) }, grid: { display: false } };
@@ -112,7 +149,11 @@ function baseOptions({ freq = "M", y1 = false, yUnit = "", y1Unit = "" } = {}) {
 }
 function line(label, points, color, extra = {}) {
   return { type: "line", label, data: xy(points), borderColor: color, backgroundColor: color,
-           borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, tension: 0, ...extra };
+           borderWidth: 2, pointRadius: 0, pointHitRadius: 0,
+           // 마우스를 올렸을 때 그 지점을 또렷한 동그라미로 (흰 테두리)
+           pointHoverRadius: 5, pointHoverBorderWidth: 2, pointHoverBackgroundColor: color, pointHoverBorderColor: css("--surface"),
+           // 둥근 선: 값이 꼭짓점을 넘어 튀지 않는 monotone 곡선 (계단형 선은 그대로 계단)
+           cubicInterpolationMode: "monotone", borderCapStyle: "round", borderJoinStyle: "round", ...extra };
 }
 function draw(id, config) {
   if (charts[id]) charts[id].destroy();
@@ -198,7 +239,7 @@ function renderBond() {
   // 쌓는 칸은 scales에 적힌 순서의 반대로 위에서부터 놓이므로, 막대(y1)를 먼저 적어 아래로 보낸다
   opts.scales = { x: opts.scales.x, y1: opts.scales.y1, y: opts.scales.y };
   opts.layout = { padding: { right: 96 } };
-  opts.interaction = { mode: "nearest", axis: "x", intersect: false };
+
   if (charts["chart-bond"]) charts["chart-bond"].destroy();
   charts["chart-bond"] = new Chart(document.getElementById("chart-bond"),
     { type: "line", data: { datasets: sets }, options: opts, plugins: [endLabels] });
@@ -223,7 +264,7 @@ function renderFx() {
   // 1,300원 기준선 (그래프 전체 폭)
   const span = [fx[0][0], res[0][0]].sort()[0], end = [fx.at(-1)[0], res.at(-1)[0]].sort().at(-1);
   sets.push(line("기준 1,300원", [[span, FX_REF], [end, FX_REF]], css("--ink"),
-                 { unit: "원", borderWidth: 1.2, borderDash: [6, 4], yAxisID: "y" }));
+                 { unit: "원", borderWidth: 1.2, borderDash: [6, 4], noHover: true, yAxisID: "y" }));
   const opts = baseOptions({ freq: "M", y1: true, yUnit: "원", y1Unit: "억달러" });
   opts.scales.y.ticks.callback = (v) => v.toLocaleString("ko-KR") + "원";
   opts.scales.y1.ticks.callback = (v) => v.toLocaleString("ko-KR") + "억$";
@@ -288,7 +329,7 @@ const eventLines = {
     (opts.events || []).forEach(([d, name], i) => {
       const px = x.getPixelForValue(new Date(d + "-01").getTime());
       if (px < a.left || px > a.right) return;
-      ctx.strokeStyle = opts.rule; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
+      ctx.strokeStyle = alpha(opts.rule, 0.45); ctx.setLineDash([3, 4]); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
       const y = a.top - (i % 2 ? 4 : 20);  // 가까운 사건끼리 겹치지 않게 두 줄로 번갈아
       ctx.fillStyle = opts.muted;
@@ -309,7 +350,7 @@ const eventLines = {
 };
 
 function renderLong() {
-  const s = S(state.longBasis === "old" ? "m1m2_long" : "m1m2_new"), pts = s.points;
+  const s = S(state.longBasis === "old" ? "m1m2_long" : "m1m2_long_new"), pts = s.points;
   const red = css("--up"), ink = css("--ink");
   const win = state.longAvg === "all" ? pts : lastYears(pts, 10);
   const avg = win.reduce((t, p) => t + p[1], 0) / win.length;
@@ -317,7 +358,7 @@ function renderLong() {
   const sets = [
     line(label, pts, red, { unit: "%", borderWidth: 2, yAxisID: "y" }),
     line(`M1/M2 ${state.longAvg === "all" ? "전체" : "최근 10년"} 평균`, [[win[0][0], avg], [pts.at(-1)[0], avg]],
-         alpha(red, 0.6), { unit: "%", borderWidth: 1.2, borderDash: [6, 4], yAxisID: "y" }),
+         alpha(red, 0.6), { unit: "%", borderWidth: 1.2, borderDash: [6, 4], noHover: true, yAxisID: "y" }),
   ];
   if (state.longHouse) {
     const h = S("kr_house_seoul_apt").points.filter((p) => p[0] >= pts[0][0]);
@@ -335,8 +376,11 @@ function renderLong() {
   $("#long-note").textContent =
     `${fmtDate(win[0][0], "M")}~${fmtDate(last[0], "M")} 평균 ${fmt(avg, "%")}, 최신 ${fmtDate(last[0], "M")} ${fmt(last[1], "%")} ` +
     `(평균 대비 ${last[1] >= avg ? "+" : "−"}${fmtDelta(last[1] - avg, "%")}). 평잔 원계열 기준.` +
-    (s.break_at ? ` ${fmtDate(s.break_at, "M")}부터는 현재 통계(M1/구 M2), 그 전은 과거 통계로 보정 없이 이었습니다. ` +
-                  `과거 통계의 M1은 정의가 달라 기준 변경선에서 수준이 끊깁니다.` : " 신 M2는 2003.10부터 있습니다.") +
+    (s.break_at ? ` ${fmtDate(s.break_at, "M")}부터는 현재 통계(${label}), 그 전은 과거 통계로 보정 없이 이었습니다. ` +
+                  `과거 통계의 M1은 정의가 달라 기준 변경선에서 수준이 끊깁니다.` : "") +
+    (state.longBasis === "new" ? " 신 M2는 2026년 개편 기준(수익증권 제외)으로 2003.10까지 소급 공표된 값입니다." : "") +
+    (s.patched ? ` ${fmtDate(s.patched[0], "M")}~${fmtDate(s.patched[1], "M")}은 예전 기준 M1(MMF 일부 포함) 자료가 한국은행 ECOS에 없어 ` +
+                 "참고 그래프에서 읽은 근사값(오차 약 ±0.3%p)입니다." : "") +
     (state.longHouse ? " 서울 아파트 매매지수는 KB국민은행(2026.01=100)." : "");
 }
 
@@ -442,7 +486,19 @@ function seg(sel, key, attr, render, parse = (v) => v) {
   });
 }
 
+/* ── 위쪽 탭 (주소 끝 #economy / #realestate 로 기억) ─ */
+function showTab() {
+  const name = location.hash === "#realestate" ? "realestate" : "economy";
+  for (const t of ["economy", "realestate"]) {
+    $(`#tab-${t}`).hidden = t !== name;
+    $(`#tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  setupHover();
+  showTab();
+  window.addEventListener("hashchange", () => { showTab(); window.scrollTo(0, 0); });
   seg("#bond-range", "bondYears", "y", renderBond, Number);
   seg("#fx-range", "fxYears", "y", renderFx, Number);
   seg("#basis", "basis", "b", renderMoney);
