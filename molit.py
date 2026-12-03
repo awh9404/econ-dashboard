@@ -37,7 +37,7 @@ SERVICES = {  # 이름: (서비스, 시작 연월, config 키)
 RECENT_MONTHS = 3
 RECENT_HOURS = 12        # 최근 3개월을 다시 받는 간격
 # GitHub Actions(molit.yml)가 1시간마다 받아 두는 곳. 내 PC 서버는 여기서 복사만 해 온다 (호출 한도를 같이 쓰지 않게)
-STATE_URL = "https://raw.githubusercontent.com/awh9404/econ-dashboard/molit-data/molit_state.json"
+STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/molit-data/molit_state.json"
 VERSION = 2   # 2: 전월세 중복·소액 보증금 월세 제외 규칙
 MIN_WOLSE_DEPOSIT = 500   # 만 원. 이보다 보증금이 적은 월세는 세지 않는다
 GWANGJU_GU = {"동구", "서구", "남구", "북구", "광산구"}
