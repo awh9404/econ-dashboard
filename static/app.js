@@ -42,6 +42,7 @@ function fmt(v, unit) {
     case "원": return n(1) + "원";
     case "억달러": return n(0) + "억달러";
     case "호": return n(0) + "호";
+    case "건": return n(0) + "건";
     case "지수": return n(0);
     default: return n(2) + (unit ? " " + unit : "");
   }

@@ -9,14 +9,13 @@ const RE_SERIES = [
   ["ratio", "전세가율", "#8a56c9"],
   ["buyer", "매수우위", "#e0458f"],
   ["supply", "전세수급", "#e8892b"],
-  ["sale_active", "매매거래", "#1f9a8a"],
-  ["jeonse_active", "전세거래", "#9a6a3a"],
-  ["sale_outlook", "매매전망", "#4b9a2f"],
-  ["jeonse_outlook", "전세전망", "#a3a028"],
-  ["rent", "월세", "#6b7a99"],
+  ["deal_trade", "매매거래량", "#1d5fb8"],     // 국토교통부 실거래가 (계약일 기준 건수)
+  ["deal_jeonse", "전세거래량", "#c8423a"],
+  ["deal_wolse", "월세거래량", "#6b7a8c"],
   ["unsold", "미분양", "#3aa45c"],          // 국토교통부 (KOSIS, 없으면 ECOS)
   ["unsold_done", "준공후미분양", "#8a6d1f"],
 ];
+const RE_DEALS = { deal_trade: "trade", deal_jeonse: "jeonse", deal_wolse: "wolse" };
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
 const RE_REF = { buyer: 50, supply: 150 };
 // 위쪽(최상위) 지역 보여줄 순서
@@ -151,7 +150,8 @@ function reRender() {
     pts = inRange(pts);
     if (!pts.length) continue;
     // 매매·전세는 같은 눈금, 미분양·준공후미분양도 같은 눈금(양을 비교), 나머지는 선마다 자기 눈금
-    const axis = price ? "y_price" : (sid === "unsold" || sid === "unsold_done") ? "y_unsold" : `y_${sid}`;
+    const deal = sid in RE_DEALS;
+    const axis = price ? "y_price" : (sid === "unsold" || sid === "unsold_done") ? "y_unsold" : deal ? "y_deals" : `y_${sid}`;
     scales[axis] = { display: false, grace: "4%" };
     const unit = re.data.series[sid].meta.unit === "%" ? "%" : "";
     const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;   // 상위 지역 값이면 이름 옆에 표시
@@ -163,6 +163,15 @@ function reRender() {
       sets.push(line(lab, pts, color, { unit: "호", yAxisID: axis, borderWidth: 2, short: lab,
         segment: { borderDash: (c) => (c.p0.parsed.x < annualTs ? [4, 4] : undefined) },
         endText: `${lab} ${pts.at(-1)[1].toLocaleString("ko-KR")}호` }));
+      continue;
+    }
+    if (deal) {
+      // 매매·전세·월세 거래량은 같은 눈금(0부터)으로 양을 비교. 지난달은 아직 신고 중이라 점선
+      const provTs = new Date(`${re.molit.provisional_from}-01`).getTime();
+      scales[axis] = { display: false, beginAtZero: true, grace: "4%" };
+      sets.push(line(lab, pts, color, { unit: "건", yAxisID: axis, borderWidth: 2, short: lab,
+        segment: { borderDash: (c) => (c.p1.parsed.x >= provTs ? [4, 4] : undefined) },
+        endText: `${lab} ${pts.at(-1)[1].toLocaleString("ko-KR")}건` }));
       continue;
     }
     sets.push(line(lab, pts, color, { unit, yAxisID: axis, borderWidth: price ? 3 : 2, short: lab }));
@@ -210,7 +219,59 @@ function reRender() {
     (re.data.joined?.[key] ? ` ${Object.entries(re.data.joined[key].since).length ? Object.values(re.data.joined[key].since)[0] : ""}부터는 ` +
       `${re.data.joined[key].from}(광주+전남) 값으로 이어 붙였습니다(지역 범위가 넓어져 값이 튈 수 있음).` : "") +
     (re.data.error ? ` ⚠ 최신 KB 자료를 받지 못해 이전 자료를 보여줍니다 (${re.data.error}).` : "") +
-    unsoldNote(key);
+    unsoldNote(key) + dealNote();
+}
+
+// 거래량 안내 (출처, 신고 중인 달, 과거 자료 채우는 진행 상황)
+function dealNote() {
+  if (!re.molit || !Object.keys(RE_DEALS).some((s) => re.on.has(s) && re.data.series[s])) return "";
+  const ym = (s) => `${s.slice(0, 4)}.${s.slice(4)}`;
+  const g = re.molit.progress || {};
+  const prog = [["trade", "매매"], ["rent", "전월세"]].filter(([k]) => g[k])
+    .map(([k, n]) => `${n} ${ym(g[k].oldest)}~ (${ym(g[k].start)}부터 채우는 중 ${g[k].pct}%)`).join(", ");
+  return ` 거래량: 국토교통부 아파트 실거래가, 계약일 기준 건수(매매는 해제된 거래 제외). 전세=월세 0원, 월세=월세 있는 계약이며,` +
+    ` 같은 단지·같은 층·같은 날 계약은 한 건으로 치고 보증금 500만 원 미만 월세는 뺐습니다(다른 거래량 사이트와 비슷하게 맞춤).` +
+    ` 이번 달은 빼고, 지난달은 신고 기한(계약 후 30일)이 남아 점선으로 그립니다.` +
+    (prog ? ` 과거 자료는 매일 조금씩 받아 채웁니다: ${prog}.` : "");
+}
+
+// 국토부 지역 경로('경기도/수원시/장안구')를 KB 지역 키에 맞춘다. '강남11개구' 같은 묶음은 아래 구를 더한다
+function reDeals(m) {
+  const sumPacked = (list) => {
+    const lo = Math.min(...list.map(([s]) => s)), hi = Math.max(...list.map(([s, v]) => s + v.length - 1));
+    const vals = [];
+    for (let i = lo; i <= hi; i++) {
+      const xs = list.map(([s, v]) => v[i - s]).filter((x) => x != null);
+      vals.push(xs.length ? xs.reduce((a, b) => a + b, 0) : null);
+    }
+    return [lo, vals];
+  };
+  // 이번 달(아직 끝나지 않음)은 뺀다
+  const [py, pm] = m.provisional_from.split("-").map(Number);
+  const cut = (py - 1986) * 12 + pm;   // 이번 달 번호
+  for (const [sid, k] of Object.entries(RE_DEALS)) {
+    const src = m.series?.[k];
+    if (!src || !Object.keys(src).length) continue;
+    const data = {};
+    for (const r of re.data.regions) {
+      if (/개구$/.test(r.name)) continue;
+      const parts = r.key.split("/").filter((p) => !/개구$/.test(p));
+      const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
+      const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => src[c]);
+      if (hit) data[r.key] = src[hit];
+    }
+    for (const r of re.data.regions) {
+      if (!/개구$/.test(r.name)) continue;
+      const kids = re.data.regions.filter((c) => c.parent === r.key && data[c.key]).map((c) => data[c.key]);
+      if (kids.length) data[r.key] = sumPacked(kids);
+    }
+    for (const [rk, [s, v]] of Object.entries(data)) {
+      const vv = v.slice(0, Math.max(0, cut - s));
+      if (vv.length) data[rk] = [s, vv]; else delete data[rk];
+    }
+    re.data.series[sid] = { meta: { unit: "건", source: "국토교통부 실거래가" }, data };
+  }
+  re.molit = m;
 }
 
 // 미분양 안내 (출처, 광주 이어 붙임, 전남 중단)
@@ -250,6 +311,10 @@ async function reInit() {
         re.data.series[sid] = { ...u, data };
       }
     } catch { /* 미분양을 못 받아도 KB 그래프는 그대로 */ }
+    try {
+      const m = await fetch(window.STATIC_MOLIT_URL ? `${window.STATIC_MOLIT_URL}?t=${Date.now()}` : "/api/molit").then((x) => x.json());
+      if (m.provisional_from) reDeals(m);
+    } catch { /* 거래량을 못 받아도 나머지는 그대로 */ }
   } catch (e) {
     document.getElementById("re-title").textContent = "KB부동산 자료를 불러오지 못했습니다";
     document.getElementById("re-note").textContent = String(e.message || e);

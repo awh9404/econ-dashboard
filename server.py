@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import dataset
 import kb
+import molit
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -60,6 +61,15 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/kb":
             force = parse_qs(url.query).get("refresh") == ["1"]
             data = kb.get(float(load_config().get("cache_hours", 6)), force=force)
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/molit":
+            cfg = load_config()
+            molit.refresh_in_background(cfg, float(cfg.get("cache_hours", 6)))
+            st = molit.load_cache()
+            data = molit.output(st) if st else {"series": {}, "errors": ["아직 받은 거래량 자료가 없습니다 (받는 중)"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

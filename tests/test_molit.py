@@ -1,0 +1,99 @@
+import sys
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import molit  # noqa: E402
+
+
+class RegionPathTest(unittest.TestCase):
+    def test_basic(self):
+        self.assertEqual(molit.region_path("경기도 수원시 장안구"), ["경기도", "수원시", "장안구"])
+        self.assertEqual(molit.region_path("부산광역시 해운대구"), ["부산광역시", "해운대구"])
+
+    def test_jeonnam_gwangju_split(self):
+        self.assertEqual(molit.region_path("전남광주통합특별시 광산구"), ["광주광역시", "광산구"])
+        self.assertEqual(molit.region_path("전남광주통합특별시 순천시"), ["전라남도", "순천시"])
+
+    def test_sejong_jeju(self):
+        self.assertEqual(molit.region_path("세종특별자치시 세종시"), ["세종특별자치시"])
+        self.assertEqual(molit.region_path("제주특별자치도 서귀포시"), ["제주특별자치도", "제주·서귀포"])
+
+    def test_codes_file(self):
+        codes = molit.load_codes()
+        self.assertGreater(len(codes), 200)
+        self.assertEqual(codes.get("26350"), "부산광역시 해운대구")
+
+
+class OutputTest(unittest.TestCase):
+    def test_sums_up_to_parents(self):
+        codes = {"41111": "경기도 수원시 장안구", "41113": "경기도 수원시 권선구"}
+        st = molit.empty_state()
+        st["counts"]["trade"] = {"41111": {"202609": 10, "202610": 5}, "41113": {"202610": 7}}
+        with mock.patch.object(molit, "load_codes", return_value=codes):
+            out = molit.output(st, today=date(2026, 12, 3))
+        t = out["series"]["trade"]
+        m = (2026 - 1986) * 12 + 8   # 2026.09
+        self.assertEqual(t["경기도/수원시/장안구"], [m, [10, 5]])
+        self.assertEqual(t["경기도/수원시/권선구"], [m + 1, [7]])
+        self.assertEqual(t["경기도/수원시"], [m, [10, 12]])
+        self.assertEqual(t["경기도"], [m, [10, 12]])
+        self.assertEqual(out["provisional_from"], "2026-11")
+
+    def test_ym_add(self):
+        self.assertEqual(molit._ym_add("202601", -1), "202512")
+        self.assertEqual(molit._ym_add("202612", 1), "202701")
+
+
+def _rent_xml(rows):
+    items = "".join(
+        "<item>" + "".join(f"<{k}>{v}</{k}>" for k, v in r.items()) + "</item>" for r in rows)
+    return (f"<response><header><resultCode>000</resultCode></header><body><items>{items}</items>"
+            f"<totalCount>{len(rows)}</totalCount></body></response>").encode("utf-8")
+
+
+class RentRuleTest(unittest.TestCase):
+    def test_dedup_and_small_deposit(self):
+        a = {"aptSeq": "26350-1", "floor": "5", "dealDay": "3"}
+        rows = [
+            {**a, "deposit": "30,000", "monthlyRent": "0"},       # 전세
+            {**a, "deposit": "30,000", "monthlyRent": "0"},       # 같은 단지·층·날 전세 → 중복
+            {**a, "deposit": "5,000", "monthlyRent": "80"},       # 같은 단지·층·날이지만 월세 → 따로 셈
+            {**a, "floor": "6", "deposit": "30,000", "monthlyRent": "0"},   # 다른 층 전세
+            {**a, "floor": "7", "deposit": "300", "monthlyRent": "50"},     # 보증금 300만 원 월세 → 뺌
+            {**a, "floor": "8", "deposit": "500", "monthlyRent": "50"},     # 보증금 500만 원 월세 → 셈
+        ]
+        with mock.patch.object(molit, "_open", return_value=_rent_xml(rows)):
+            self.assertEqual(molit.fetch_month("rent", "k", "26350", "202611"), {"jeonse": 2, "wolse": 2})
+
+
+class UpdateTest(unittest.TestCase):
+    def test_recent_once_then_backfill(self):
+        codes = {"11110": "서울특별시 종로구", "11140": "서울특별시 중구"}
+        calls = []
+
+        def fake(svc, key, code, ym):
+            calls.append((svc, code, ym))
+            return {"trade": 1} if svc == "trade" else {"jeonse": 1, "wolse": 0}
+
+        cfg = {"datagokr_trade_key": "x"}   # 매매 키만
+        with mock.patch.object(molit, "load_codes", return_value=codes), \
+             mock.patch.object(molit, "fetch_month", side_effect=fake):
+            st = molit.update(cfg, None, max_calls=10, today=date(2026, 12, 3), log=lambda *_: None)
+            first, first_oldest = list(calls), st["oldest"]["trade"]["11110"]
+            calls.clear()
+            st = molit.update(cfg, st, max_calls=4, today=date(2026, 12, 3), log=lambda *_: None)
+        self.assertEqual(len(first), 10)                       # 최근 3개월 6칸 + 과거 4칸
+        self.assertIn(("trade", "11110", "202612"), first)
+        self.assertEqual(first_oldest, "202608")               # 과거 2달(9월, 8월)
+        # 12시간 안에 다시 돌면 최근 3개월은 건너뛰고 과거만 이어서
+        self.assertTrue(all(ym < "202609" for _, _, ym in calls))
+        self.assertEqual(sorted({ym for _, _, ym in calls}), ["202606", "202607"])
+        self.assertEqual(st["oldest"]["trade"]["11110"], "202606")
+
+
+if __name__ == "__main__":
+    unittest.main()

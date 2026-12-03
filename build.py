@@ -16,6 +16,7 @@ from pathlib import Path
 
 import dataset
 import kb
+import molit
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -68,7 +69,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -96,6 +97,14 @@ def main() -> int:
         if prev_kb:
             kb_out["error"] = str(e)
     (OUT / "kb.json").write_text(json.dumps(kb_out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    # 국토부 실거래가 거래량: 받기는 따로 도는 molit.yml(1시간마다)이 맡고, 여기서는 그 결과를 가져와 화면용으로만 바꾼다.
+    st = molit.mirror() if os.environ.get("GITHUB_ACTIONS") else molit.load_cache()
+    if st:
+        (OUT / "molit.json").write_text(json.dumps(molit.output(st), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"실거래가 진행: {molit.progress(st)}")
+    else:
+        print("실거래가 거래량 자료가 아직 없습니다 (molit.yml이 받는 중)")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 
