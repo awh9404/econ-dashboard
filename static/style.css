@@ -199,6 +199,14 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .re-path { color: var(--muted); font-size: .78rem; margin-left: 4px; }
 
 .re-main { min-height: 70vh; }
+/* 부동산 하위탭 (멀티차트 / 거래량 / 구입부담) */
+.re-subtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -4px 0 14px; }
+.re-subtabs button {
+  padding: 8px 16px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 700; font-size: .95rem;
+  cursor: pointer; border-bottom: 2.5px solid transparent; margin-bottom: -1px;
+}
+.re-subtabs button:hover { color: var(--ink); }
+.re-subtabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 .re-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .re-chip {
   display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer;
@@ -213,6 +221,27 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .re-head h2 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.01em; }
 .re-sub { font-size: .82rem; color: var(--muted); }
 .chart-box.re-chart { height: min(68vh, 640px); cursor: crosshair; }
+.re-h3 { font-size: 1.2rem; font-weight: 800; letter-spacing: -.01em; margin: 22px 0 4px; }
+.chart-box.re-chart.re-chart2 { height: min(56vh, 520px); }
+.re-main [hidden] { display: none !important; }
+
+/* 공급물량 (부동산 > 공급물량) */
+.sup-row { margin-top: 12px; }
+.sup-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+.sup-panel { border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; }
+.sup-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.sup-head h3 { font-size: 1rem; font-weight: 800; margin-right: auto; }
+.sup-tg { display: flex; gap: 6px; flex-wrap: wrap; }
+.sup-years { font-size: .8rem; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.sup-years select { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--rule); border-radius: 8px; padding: 2px 4px; }
+.chart-box.sup-chart { height: 420px; }
+.sup-scroll { max-height: 440px; overflow: auto; }
+.sup-t { width: 100%; border-collapse: collapse; font-size: .74rem; font-variant-numeric: tabular-nums; }
+.sup-t th { position: sticky; top: 0; background: var(--surface-2); color: var(--ink); font-weight: 700; padding: 6px 4px; word-break: keep-all; line-height: 1.25; }
+.sup-t td { padding: 4px 4px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.sup-t td:first-child { text-align: center; color: var(--muted); }
+.sup-t tfoot td { position: sticky; bottom: 0; background: var(--surface-2); font-weight: 800; color: var(--ink); }
+@media (max-width: 1200px) { .sup-grid { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 900px) {
   main.re { grid-template-columns: minmax(0, 1fr); }

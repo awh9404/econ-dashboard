@@ -35,6 +35,17 @@ class KbParseTest(unittest.TestCase):
         self.assertEqual(got[10], "제주특별자치도")
 
 
+class KbZeroTest(unittest.TestCase):
+    def test_zero_index_is_missing(self):
+        # 인천 중구처럼 없어진 지역의 0은 빈칸, 매수우위 같은 지수의 0은 진짜 값
+        self.assertIsNone(kb.cell_value("sale", "0"))
+        self.assertIsNone(kb.cell_value("jeonse", 0.0))
+        self.assertIsNone(kb.cell_value("ratio", 0))
+        self.assertEqual(kb.cell_value("sale", "97.6964"), 97.696)
+        self.assertEqual(kb.cell_value("buyer", "0"), 0.0)
+        self.assertIsNone(kb.cell_value("sale", ""))
+
+
 class KbMergeTest(unittest.TestCase):
     def _sample(self, a_vals, b_start, b_vals):
         return {"regions": [

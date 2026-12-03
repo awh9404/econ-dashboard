@@ -17,6 +17,7 @@ from pathlib import Path
 import dataset
 import kb
 import molit
+import permits
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -69,7 +70,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -105,6 +106,14 @@ def main() -> int:
         print(f"실거래가 진행: {molit.progress(st)}")
     else:
         print("실거래가 거래량 자료가 아직 없습니다 (molit.yml이 받는 중)")
+
+    # 세움터 인허가(구별 아파트 인허가): 받기는 permits.yml(1시간마다)이 맡고, 여기서는 화면용으로만 바꾼다.
+    pst = permits.mirror() if os.environ.get("GITHUB_ACTIONS") else permits.load_cache()
+    if pst:
+        (OUT / "permits.json").write_text(json.dumps(permits.output(pst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"세움터 인허가 진행: {permits.progress(pst)}")
+    else:
+        print("세움터 인허가 자료가 아직 없습니다 (permits.yml이 받는 중)")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 

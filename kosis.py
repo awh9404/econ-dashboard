@@ -136,3 +136,112 @@ def fetch_unsold(key: str, prev: dict | None = None, today: date | None = None) 
             merged.setdefault(k, {}).update(months)
         res[sid] = {k: pack(v) for k, v in merged.items() if v}
     return res
+
+
+# ── 한국부동산원 전월세전환율 (아파트, 시·군·구, 2011.01~) ─────────────────
+CONV_ORG, CONV_TBL, CONV_START = "408", "DT_30404_N0010", "201101"
+CONV_TYPE = "01"   # 주택유형: 00 종합, 01 아파트, 02 연립다세대, 03 단독주택
+# 부동산원 지역 코드 중 시·도에 해당하는 것 (그 아래 코드는 시·군·구)
+CONV_SIDO = {"a0": "전국", "a7": "서울특별시", "a8": "부산광역시", "a9": "대구광역시", "a10": "인천광역시",
+             "a11": "광주광역시", "a12": "대전광역시", "a13": "울산광역시", "a14": "세종특별자치시", "a15": "경기도",
+             "a16": "강원특별자치도", "a17": "충청북도", "a18": "충청남도", "a19": "전북특별자치도", "a20": "전라남도",
+             "a21": "경상북도", "a22": "경상남도", "a23": "제주특별자치도"}
+# 서울 권역 → KB의 묶음 이름
+CONV_GROUP = {"a701": "서울특별시/강북14개구", "a702": "서울특별시/강남11개구"}
+
+
+def conv_key(code: str, name: str) -> str | None:
+    """부동산원 지역 코드·이름 → 결과 키. '대구광역시/수성'처럼 시·도 전체 이름 + 부동산원 짧은 이름.
+    (화면에서 KB 이름 '수성구'의 끝 글자 구·시·군을 떼고 맞춘다.) 권역(도심권 등)·묶음(수도권 등)은 None."""
+    if code in CONV_SIDO:
+        return CONV_SIDO[code]
+    if code in CONV_GROUP:
+        return CONV_GROUP[code]
+    if code in {"a703", "a704", "a705", "a706", "a707"}:   # 서울 도심권·동북권 등 작은 권역
+        return None
+    for sc in sorted(CONV_SIDO, key=len, reverse=True):
+        if sc != "a0" and code.startswith(sc) and len(code) > len(sc):
+            return f"{CONV_SIDO[sc]}/{name.strip()}"
+    return None
+
+
+def fetch_conv(key: str, today: date | None = None) -> dict:
+    """{'대구광역시': [시작월, [값...]], '대구광역시/수성': [...], ...} (단위 %, 매번 전체를 새로 받음)."""
+    today = today or date.today()
+    out: dict[str, dict[int, float]] = defaultdict(dict)
+    for a, b in _windows(CONV_START, today.strftime("%Y%m")):
+        try:
+            rows = _get({"apiKey": key, "orgId": CONV_ORG, "tblId": CONV_TBL, "itmId": "ALL",
+                         "objL1": CONV_TYPE, "objL2": "ALL", "prdSe": "M", "startPrdDe": a, "endPrdDe": b})
+        except SourceError as e:
+            if "30" in str(e)[:9]:
+                continue
+            raise
+        for r in rows:
+            k = conv_key(str(r.get("C2", "")), str(r.get("C2_NM", "")))
+            v, prd = _num(r.get("DT")), str(r.get("PRD_DE", ""))
+            if k and v is not None and len(prd) == 6:
+                out[k][(int(prd[:4]) - 1986) * 12 + int(prd[4:]) - 1] = round(v, 3)
+    if "서울특별시" not in out:
+        raise SourceError("전월세전환율(부동산원): 자료가 비어 있음")
+    return {k: pack(v) for k, v in out.items() if v}
+
+
+# ── 국토교통부 주택 공급: 아파트 인허가·착공, 공동주택 분양 (시·도, 월별) ─────────────
+# (키, 통계표, 시작, 고정 분류, 누계 여부)  인허가는 '월별 누계'라 당월 = 이번 달 누계 − 지난달 누계
+SUPPLY = [
+    ("permit", "DT_MLTM_1948", "200701",
+     {"objL1": "ALL", "objL2": "13102871090B.0006", "objL3": "13102871090C.0007", "objL4": "13102871090D.0009"}, True),
+    ("start", "DT_MLTM_5387", "201101",
+     {"objL1": "ALL", "objL2": "13102766969B.0006", "objL3": "13102766969C.0007", "objL4": "13102766969D.0008"}, False),
+    ("sale", "DT_MLTM_5557", "201301",   # 공동주택 분양실적: 분양+임대+조합 합계, 순계
+     {"itmId": "13103133605T1", "objL1": "ALL", "objL2": "ALL", "objL3": "13102133605C.0001"}, False),
+]
+SUPPLY_TOTAL = {"전국", "총계", "합계"}
+
+
+def _supply_region(r: dict) -> str | None:
+    """행 → 지역 키 ('부산광역시', '전국', '전남광주'). 수도권·지방소계 같은 묶음은 None."""
+    names = [str(r.get(f"C{i}_NM", "")).strip() for i in (1, 2)]
+    if names[0] in SUPPLY_TOTAL and names[1] in ("", "합계", "아파트", "계(다가구동수기준)") or \
+            names[0] == "합계" and names[1] == "합계":
+        return "전국"
+    for n in names:
+        if n in SIDO:
+            return SIDO[n]
+    return None
+
+
+def fetch_supply(key: str, today: date | None = None) -> dict:
+    """{'permit': {지역: [시작월, [당월 값...]]}, 'start': {...}, 'sale': {...}} (단위 호, 매번 전체를 새로 받음)."""
+    today = today or date.today()
+    res = {}
+    for sid, tbl, start, fixed, cumulative in SUPPLY:
+        raw: dict[str, dict[int, float]] = defaultdict(dict)
+        for a, b in _windows(start, today.strftime("%Y%m")):
+            try:
+                rows = _get({"apiKey": key, "orgId": ORG, "tblId": tbl, "itmId": "ALL", **fixed,
+                             "prdSe": "M", "startPrdDe": a, "endPrdDe": b})
+            except SourceError as e:
+                if "30" in str(e)[:9]:
+                    continue
+                raise
+            for r in rows:
+                k = _supply_region(r)
+                v, prd = _num(r.get("DT")), str(r.get("PRD_DE", ""))
+                # 2026.07부터 광주·전남은 '전남광주'로 합쳐져 나와 따로 볼 수 없으므로 뺀다 (광주·전남은 2026.06까지)
+                if k and k != "전남광주" and v is not None and len(prd) == 6:
+                    raw[k][(int(prd[:4]) - 1986) * 12 + int(prd[4:]) - 1] = v
+        out = {}
+        for k, d in raw.items():
+            if cumulative:   # 누계 → 당월 (1월은 누계 그대로, 지난달 누계가 없으면 비움)
+                d = {m: (v if m % 12 == 0 else (v - d[m - 1] if m - 1 in d else None)) for m, v in d.items()}
+                d = {m: v for m, v in d.items() if v is not None}
+            elif d:   # 착공·분양은 실적이 없는 달(0)을 아예 빼고 보내므로 사이 빈 달은 0
+                d = {m: d.get(m, 0) for m in range(min(d), max(d) + 1)}
+            if d:
+                out[k] = pack(d)
+        if "부산광역시" not in out:
+            raise SourceError(f"KOSIS {tbl}: 자료가 비어 있음")
+        res[sid] = out
+    return res

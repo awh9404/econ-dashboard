@@ -32,11 +32,16 @@ RAW = {
     "kr_base_rate": ecos("722Y001", "D", "0101000", name="한국은행 기준금리", unit="%"),
     "kr_usdkrw": ecos("731Y001", "D", "0000001", name="원/달러 환율", unit="원"),
     "kr_ktb10": ecos("817Y002", "D", "010210000", name="국고채 10년", unit="%"),
+    # 부동산 멀티차트 '장기채금리': 국고채 10년 월평균 (2000.10~)
+    "kr_ktb10_m": ecos("721Y001", "M", "5050000", full=True, name="국고채 10년 (월평균)", unit="%"),
     "kr_fx_reserves": ecos("732Y001", "M", "99", name="외환보유액", unit="억달러",
                            factor=1 / 100_000),  # 천달러 → 억달러
 
     "kr_mortgage": ecos("121Y006", "M", "BECBLA0302", start=MORTGAGE_START,
                         name="주택담보대출 금리(신규)", unit="%"),
+    # 전세자금대출 금리(예금은행 신규취급액, 2015.01~): 부동산 탭 전월세전환율 차트
+    "kr_jeonse_loan": ecos("121Y006", "M", "BECBLA03041", start=date(2015, 1, 1),
+                           name="전세자금대출 금리(신규)", unit="%"),
     # 가산금리 계산용 기준금리(일별, 2001~). 화면의 기준금리 카드·차트는 위 kr_base_rate(2020~)를 쓴다.
     "kr_base_rate_long": ecos("722Y001", "D", "0101000", start=MORTGAGE_START,
                               name="한국은행 기준금리", unit="%"),

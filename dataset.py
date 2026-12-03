@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import calc
+import hf
 import kosis
 import sample
 from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
@@ -89,8 +90,32 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_unsold", "name": "미분양(KOSIS)", "message": msg})
+    # 한국부동산원 전월세전환율(아파트, 시·군·구, KOSIS): 실패하면 이전 값을 유지
+    conv_data = (prev or {}).get("conv")
+    if kkey:
+        try:
+            conv_data = kosis.fetch_conv(kkey, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_conv", "name": "전월세전환율(부동산원)", "message": msg})
+    # 국토교통부 아파트 인허가·착공, 공동주택 분양 (시·도, 월별, KOSIS): 실패하면 이전 값을 유지
+    supply_data = (prev or {}).get("supply")
+    if kkey:
+        try:
+            supply_data = kosis.fetch_supply(kkey, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_supply", "name": "공급물량(국토교통부)", "message": msg})
+    # 주택금융공사 주택구입부담지수(K-HAI, 시·도, 분기): 키 필요 없음. 실패하면 이전 값을 유지
+    hf_data = (prev or {}).get("hf")
+    try:
+        hf_data = {"khai": hf.fetch_khai(today.year)}
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+        errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
     return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
-            "kosis": kosis_data}
+            "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
+            "supply": supply_data}
 
 
 def load_cache() -> dict | None:
@@ -217,6 +242,33 @@ def build(cache: dict, today: date | None = None) -> dict:
             put(sid, raw[sid], {**meta, "forecast_from": fc}, [sid])
 
     realestate = build_unsold(raw, sample_ids, cache.get("kosis"))
+    if raw.get("kr_ktb10_m") and "kr_ktb10_m" not in sample_ids:
+        # 전국 공통 값 (지역과 상관없이 같은 선) — 화면에서 모든 지역에 같은 값을 쓴다
+        realestate["ktb10"] = {"meta": {"name": "장기채금리", "unit": "%", "national": True,
+                                        "source": "한국은행 ECOS 국고채 10년 금리(월평균)"},
+                               "data": {"전국": _pack(raw["kr_ktb10_m"])}}
+    if (cache.get("hf") or {}).get("khai"):
+        realestate["khai"] = {"meta": {"name": "주택구입부담지수", "unit": "", "freq": "Q",
+                                       "source": "한국주택금융공사 주택구입부담지수(K-HAI)"},
+                              "data": cache["hf"]["khai"]}
+
+    if cache.get("conv"):
+        realestate["conv"] = {"meta": {"name": "전월세전환율", "unit": "%",
+                                       "source": "한국부동산원 전월세전환율(아파트)"},
+                              "data": cache["conv"]}
+    # 공급물량: 아파트 인허가(당월)·착공, 공동주택 분양 — 시·도 단위, 단위 호
+    for sid, name, src in (("supply_permit", "인허가", "국토교통부 주택건설 인허가실적(아파트, 월별 누계에서 당월 계산)"),
+                           ("supply_start", "착공", "국토교통부 주택건설 착공실적(아파트)"),
+                           ("supply_sale", "분양", "국토교통부 공동주택 분양실적(분양+임대+조합)")):
+        d = (cache.get("supply") or {}).get(sid.split("_")[1])
+        if d:
+            realestate[sid] = {"meta": {"name": name, "unit": "호", "source": src}, "data": d}
+    # 대출 금리 두 개는 전국 공통 값 (전월세전환율 차트에서 함께 봄)
+    for sid, rid, name in (("mort_rate", "kr_mortgage", "주택담보대출"), ("jeonse_rate", "kr_jeonse_loan", "전세자금대출")):
+        if raw.get(rid) and rid not in sample_ids:
+            realestate[sid] = {"meta": {"name": name, "unit": "%", "national": True,
+                                        "source": f"한국은행 ECOS 예금은행 {name} 금리(신규취급액)"},
+                               "data": {"전국": _pack(raw[rid])}}
 
     errors = cache.get("errors", [])
     n_sample = sum(1 for v in out.values() if v["sample"])

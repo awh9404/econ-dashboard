@@ -11,6 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js" defer></script>
 <script src="app.js" defer></script>
 <script src="realestate.js" defer></script>
+<script src="supply.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -141,12 +142,49 @@
     </div>
   </aside>
   <section class="re-main panel" aria-live="polite">
+    <div class="re-subtabs" id="re-subtabs" role="tablist" aria-label="부동산 보기">
+      <button type="button" role="tab" data-sub="multi" aria-selected="true">멀티차트</button>
+      <button type="button" role="tab" data-sub="deals" aria-selected="false">거래량</button>
+      <button type="button" role="tab" data-sub="khai" aria-selected="false">구입부담</button>
+      <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
+      <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
+    </div>
     <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
     <div class="re-head">
       <h2 id="re-title">불러오는 중…</h2>
       <p id="re-sub" class="re-sub"></p>
     </div>
-    <div class="chart-box re-chart"><canvas id="chart-re" aria-label="선택한 지역의 KB부동산 지표"></canvas></div>
+    <div class="chart-box re-chart" id="re-chart-box"><canvas id="chart-re" aria-label="선택한 지역의 KB부동산 지표"></canvas></div>
+    <div id="re-conv2" hidden>
+      <h3 class="re-h3" id="re-title2"></h3>
+      <div class="chart-box re-chart re-chart2"><canvas id="chart-re2" aria-label="전월세전환율과 전세자금대출 금리의 차이, 월세거래비율"></canvas></div>
+    </div>
+    <div id="re-supply" hidden>
+      <!-- 1줄: 연도별 차트 (넓게) / 2줄: 월별 차트 / 3줄: 연도별 차이 표 + 월별 표 (사용자 요청 배치) -->
+      <div class="sup-panel sup-row">
+        <div class="sup-head"><h3 id="sup-year-title">연도별 인허가 물량</h3><div class="sup-tg" id="sup-tg1" role="group" aria-label="연도별 차트에 겹쳐 볼 선"></div></div>
+        <div class="chart-box sup-chart"><canvas id="chart-sup1" aria-label="연도별 아파트 인허가·착공·분양"></canvas></div>
+      </div>
+      <div class="sup-panel sup-row">
+        <div class="sup-head"><h3 id="sup-month-title">월별 착공·분양 건수</h3>
+          <div class="sup-tg" id="sup-tg2" role="group" aria-label="월별 차트에 겹쳐 볼 것"></div>
+          <label class="sup-years">연도 <select id="sup-y0" aria-label="시작 연도"></select> ~ <select id="sup-y1" aria-label="끝 연도"></select></label>
+        </div>
+        <div class="chart-box sup-chart"><canvas id="chart-sup2" aria-label="월별 착공·분양 건수"></canvas></div>
+      </div>
+      <div class="sup-grid">
+        <div class="sup-panel">
+          <div class="sup-head"><h3 id="sup-diff-title">인허가·착공·분양 차이</h3>
+            <label class="sup-years">연도 <select id="sup-ty0" aria-label="표 시작 연도"></select> ~ <select id="sup-ty1" aria-label="표 끝 연도"></select></label>
+          </div>
+          <div class="sup-scroll" id="sup-year-table"></div>
+        </div>
+        <div class="sup-panel">
+          <div class="sup-head"><h3 id="sup-mtab-title">월별 인허가·착공·분양</h3></div>
+          <div class="sup-scroll" id="sup-month-table"></div>
+        </div>
+      </div>
+    </div>
     <p class="note" id="re-note"></p>
   </section>
 </main>

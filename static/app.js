@@ -101,6 +101,12 @@ function setupHover() {
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; (meta.data[mid].x < pos.x ? (lo = mid) : (hi = mid)); }
       const idx = Math.abs(meta.data[lo].x - pos.x) <= Math.abs(meta.data[hi].x - pos.x) ? lo : hi;
       const el = meta.data[idx];
+      if (ds.sameMonth) {
+        // 이 선은 마우스가 가리키는 달에 값이 있을 때만 보여준다 (예: 아직 발표 안 된 분기에 지난 분기 값이 뜨지 않게)
+        const d = new Date(chart.scales.x.getValueForPixel(pos.x) + 15 * 864e5);   // 가장 가까운 달 1일로 반올림
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+        if (ds.data[idx]?.x !== key) return;
+      }
       if (Math.abs(el.x - pos.x) <= 30) items.push({ element: el, datasetIndex: di, index: idx });
     });
     return items;
@@ -136,7 +142,9 @@ function baseOptions({ freq = "M", y1 = false, yUnit = "", y1Unit = "" } = {}) {
       tooltip: { cornerRadius: 10, padding: 10, usePointStyle: true, boxPadding: 4,
         callbacks: {
           title: (items) => items.length ? fmtDate(items[0].raw.x, freq) : "",
-          label: (it) => `${it.dataset.label}: ${fmt(it.parsed.y, it.dataset.unit)}`,
+          // labelNote: 값 뒤에 붙일 설명 (예: 분기 자료의 "(2026년 1분기)")
+          // valueFmt: 선마다 값 표시 방식을 바꿀 때 (예: 월세거래비율은 소수점 없이)
+          label: (it) => `${it.dataset.label}: ${it.dataset.valueFmt ? it.dataset.valueFmt(it.parsed.y) : fmt(it.parsed.y, it.dataset.unit)}${it.dataset.labelNote ? it.dataset.labelNote(it.raw.x) : ""}`,
         },
       },
     },

@@ -4,20 +4,36 @@
 
 // 버튼 순서와 색. 데이터 키는 kb.py의 SERIES와 같다.
 const RE_SERIES = [
-  ["sale", "매매", "#2f6fd0"],
-  ["jeonse", "전세", "#d63a3a"],
+  ["sale", "매매지수", "#2f6fd0"],
+  ["jeonse", "전세지수", "#d63a3a"],
   ["ratio", "전세가율", "#8a56c9"],
-  ["buyer", "매수우위", "#e0458f"],
-  ["supply", "전세수급", "#e8892b"],
+  ["buyer", "매수우위지수", "#e0458f"],
+  ["supply", "전세수급지수", "#e8892b"],
   ["deal_trade", "매매거래량", "#1d5fb8"],     // 국토교통부 실거래가 (계약일 기준 건수)
   ["deal_jeonse", "전세거래량", "#c8423a"],
   ["deal_wolse", "월세거래량", "#6b7a8c"],
   ["unsold", "미분양", "#3aa45c"],          // 국토교통부 (KOSIS, 없으면 ECOS)
   ["unsold_done", "준공후미분양", "#8a6d1f"],
+  ["ktb10", "장기채금리", "#5b6bd1"],       // 국고채 10년 월평균 (전국 공통)
+  ["khai", "주택구입부담지수", "#1f9a8a"],   // 한국주택금융공사 K-HAI (시·도, 분기)
+  ["conv", "전월세전환율", "#2e9e44"],       // 한국부동산원 (아파트, 시·군·구)
+  ["mort_rate", "주택담보대출", "#d63a3a"],   // 한국은행 예금은행 신규취급액 금리 (전국 공통)
+  ["jeonse_rate", "전세자금대출", "#2f7fc1"],
 ];
+const RE_RATES = new Set(["conv", "mort_rate", "jeonse_rate"]);   // 같은 % 눈금에 함께 그림
+const RE_CONV_FROM = "2011-01-01";   // 전월세전환율 탭은 2011년 1월부터 (사용자 요청)
 const RE_DEALS = { deal_trade: "trade", deal_jeonse: "jeonse", deal_wolse: "wolse" };
+// 하위탭마다 보여줄 자료 (사용자 요청: 거래량·주택구입부담지수는 멀티차트에서 빼서 각자 탭으로)
+const RE_SUBS = {
+  multi: ["sale", "jeonse", "ratio", "buyer", "supply", "unsold", "unsold_done", "ktb10"],
+  deals: ["deal_trade", "deal_jeonse", "deal_wolse"],
+  khai: ["khai"],
+  supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
+  conv: ["conv", "mort_rate", "jeonse_rate"],   // 아래에 '전환율−전세금리 차이 · 월세거래비율' 차트가 하나 더 붙음
+};
+const reInSub = (sid) => RE_SUBS[re.sub].includes(sid);
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
-const RE_REF = { buyer: 50, supply: 150 };
+const RE_REF = { buyer: 40, supply: 150 };
 // 위쪽(최상위) 지역 보여줄 순서
 // 지역 목록에서 숨길 묶음 지역 (사용자 요청)
 const RE_HIDE = new Set(["전국", "수도권", "6개광역시", "5개광역시", "기타지방"]);
@@ -28,7 +44,10 @@ const RE_TOP_ORDER = ["서울특별시", "경기도", "인천광역시", "세종
 const re = {
   data: null, loading: false,
   region: "서울특별시",
-  on: new Set(["sale", "jeonse", "buyer"]),
+  sub: "multi",          // 지금 보고 있는 하위탭
+  // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
+  onBy: { multi: new Set(["sale", "jeonse"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]) },
+  get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
   rebase: null,          // 매매·전세 기준점 'YYYY-MM-01' (null이면 KB 원래 기준)
   open: new Set(["서울특별시"]),
@@ -90,7 +109,8 @@ function reTree() {
 /* ── 데이터 선택 버튼 ───────────────────────────── */
 function reChips() {
   const box = document.getElementById("re-chips");
-  box.innerHTML = RE_SERIES.filter(([sid]) => re.data.series[sid]).map(([sid, name, color]) => {
+  box.hidden = RE_SUBS[re.sub].length < 2;   // 선이 하나뿐이거나(구입부담) 아직 자료가 없는 탭은 버튼을 숨긴다
+  box.innerHTML = RE_SERIES.filter(([sid]) => re.data.series[sid] && reInSub(sid)).map(([sid, name, color]) => {
     const src = reSource(sid, re.region), has = !!src;
     const on = has && re.on.has(sid);
     return `<button type="button" class="re-chip" data-sid="${sid}" style="--c:${color}" aria-pressed="${on}"` +
@@ -133,14 +153,45 @@ const reBaseLine = {
 
 function reRender() {
   const key = re.region;
-  const from = `${re.y0}-${String(re.m0).padStart(2, "0")}-01`, to = `${re.y1}-${String(re.m1).padStart(2, "0")}-01`;
+  const convBox = document.getElementById("re-conv2");
+  convBox.hidden = re.sub !== "conv";
+  if (convBox.hidden && charts["chart-re2"]) { charts["chart-re2"].destroy(); delete charts["chart-re2"]; }
+  // 공급물량 탭은 큰 그래프 대신 차트 2개 + 표 2개 (supply.js)
+  const sup = re.sub === "supplyvol";
+  document.getElementById("re-supply").hidden = !sup;
+  document.getElementById("re-chart-box").hidden = sup;
+  if (sup) {
+    if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
+    supRender(key);
+    return;
+  }
+  for (const id of ["chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+  if (!RE_SUBS[re.sub].length) {
+    // 아직 자료를 연결하지 않은 탭 (공급물량, 전월세전환율): 안내만
+    if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
+    document.getElementById("re-title").textContent = reTitle(key);
+    document.getElementById("re-sub").textContent =
+      `${document.querySelector(`#re-subtabs [data-sub="${re.sub}"]`).textContent} · 준비 중입니다 (자료를 아직 연결하지 않았습니다)`;
+    document.getElementById("re-note").textContent = "";
+    return;
+  }
+  let from = `${re.y0}-${String(re.m0).padStart(2, "0")}-01`;
+  if (re.sub === "conv" && from < RE_CONV_FROM) from = RE_CONV_FROM;
+  const to = `${re.y1}-${String(re.m1).padStart(2, "0")}-01`;
   const inRange = (p) => p.filter(([d]) => d >= from && d <= to);
   const sets = [];
   const scales = {};
   for (const [sid, name, color] of RE_SERIES) {
     const src = reSource(sid, key);
-    if (!re.on.has(sid) || !src) continue;
+    if (!reInSub(sid) || !re.on.has(sid) || !src) continue;
     let pts = rePoints(sid, src);
+    if (sid === "khai") {
+      // 분기 값 하나를 그 분기 석 달에 똑같이 깔아 계단 모양으로 (6월 점의 2분기 값 → 4·5·6월)
+      pts = pts.flatMap(([d, v]) => [2, 1, 0].map((k) => {
+        const n = +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1 - k;
+        return [`${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, "0")}-01`, v];
+      }));
+    }
     const price = sid === "sale" || sid === "jeonse";
     if (price && re.rebase) {
       // 기준점 = 100 으로 다시 계산 (매매·전세를 같은 출발점에서 비교)
@@ -151,8 +202,11 @@ function reRender() {
     if (!pts.length) continue;
     // 매매·전세는 같은 눈금, 미분양·준공후미분양도 같은 눈금(양을 비교), 나머지는 선마다 자기 눈금
     const deal = sid in RE_DEALS;
-    const axis = price ? "y_price" : (sid === "unsold" || sid === "unsold_done") ? "y_unsold" : deal ? "y_deals" : `y_${sid}`;
-    scales[axis] = { display: false, grace: "4%" };
+    const axis = price ? "y_price" : (sid === "unsold" || sid === "unsold_done") ? "y_unsold" : deal ? "y_deals" :
+      RE_RATES.has(sid) ? "y_rate" : `y_${sid}`;
+    scales[axis] = RE_RATES.has(sid)   // 전환율·금리는 모두 % 라서 한 눈금(왼쪽에 표시)
+      ? { position: "left", grace: "4%", ticks: { color: css("--muted"), callback: (v) => v + "%" }, grid: { color: css("--rule") }, border: { display: false } }
+      : { display: false, grace: "4%" };
     const unit = re.data.series[sid].meta.unit === "%" ? "%" : "";
     const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;   // 상위 지역 값이면 이름 옆에 표시
     if (sid === "unsold" || sid === "unsold_done") {
@@ -167,14 +221,26 @@ function reRender() {
     }
     if (deal) {
       // 매매·전세·월세 거래량은 같은 눈금(0부터)으로 양을 비교. 지난달은 아직 신고 중이라 점선
-      const provTs = new Date(`${re.molit.provisional_from}-01`).getTime();
+      const provTs = new Date(`${re.molit.provisional_from}-01T00:00`).getTime();   // T00:00: 그래프 점과 같은 한국 시간 기준
       scales[axis] = { display: false, beginAtZero: true, grace: "4%" };
       sets.push(line(lab, pts, color, { unit: "건", yAxisID: axis, borderWidth: 2, short: lab,
         segment: { borderDash: (c) => (c.p1.parsed.x >= provTs ? [4, 4] : undefined) },
         endText: `${lab} ${pts.at(-1)[1].toLocaleString("ko-KR")}건` }));
       continue;
     }
-    sets.push(line(lab, pts, color, { unit, yAxisID: axis, borderWidth: price ? 3 : 2, short: lab }));
+    // 주택구입부담지수는 분기 자료: 계단 모양(석 달 같은 높이)으로 그리고, 마우스를 올리면 몇 분기 값인지 함께 표시
+    const khai = sid === "khai";
+    const qNote = khai ? (x) => ` (${x.slice(0, 4)}년 ${Math.ceil(+x.slice(5, 7) / 3)}분기)` : undefined;
+    sets.push(line(lab, pts, color, { unit, yAxisID: axis, borderWidth: price ? 3 : 2, short: lab, labelNote: qNote,
+      ...(khai ? { stepped: "before", sameMonth: true } : {}) }));   // before: 분기가 바뀌는 달(4월 등)에서 높이가 바뀜
+    if (sid === "khai") {
+      // 기준선 = 그 지역의 장기평균 (보는 기간과 상관없이 있는 자료 전체 평균, 사용자 요청)
+      const all = rePoints(sid, src).map(([, v]) => v);
+      const avg = all.reduce((a, b) => a + b, 0) / all.length;
+      sets.push(line(`${name} 장기평균`, [[pts[0][0], avg], [pts.at(-1)[0], avg]], alpha(color, 0.75), {
+        unit, yAxisID: axis, borderWidth: 1.5, borderDash: [6, 5], noHover: true, endText: `${name} 장기평균 ${avg.toFixed(1)}`,
+      }));
+    }
     if (RE_REF[sid] != null) {
       // 같은 눈금 위에 가로 점선 (기간 전체 폭)
       const ref = RE_REF[sid];
@@ -186,11 +252,13 @@ function reRender() {
   const opts = baseOptions({ freq: "M" });
   delete opts.scales.y;
   Object.assign(opts.scales, scales);
+  if (re.sub === "conv") opts.scales.x.min = new Date(`${from}T00:00`).getTime();   // 2011년 1월부터 (아래 차트와 같은 폭)
   opts.layout = { padding: { top: 34, right: 160 } };  // 선 끝 이름표 자리 (예: "전세수급(경상북도) 172.85")
   opts.plugins.legend.display = false;   // 선 끝에 이름이 붙으므로
   opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
-  opts.plugins.reBaseLine = { date: re.rebase };
-  opts.onClick = (evt, _els, chart) => {
+  const multi = re.sub === "multi";
+  opts.plugins.reBaseLine = { date: multi ? re.rebase : null };
+  if (multi) opts.onClick = (evt, _els, chart) => {
     // 클릭한 달을 매매·전세 기준점(=100)으로. 같은 달을 다시 누르면 해제
     const t = chart.scales.x.getValueForPixel(evt.x);
     const d = new Date(t); const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
@@ -203,23 +271,118 @@ function reRender() {
 
   document.getElementById("re-title").textContent = reTitle(key);
   const base = re.rebase ? `${fmtDate(re.rebase, "M")} = 100` : "2022.01 = 100 (KB 원래 기준)";
-  document.getElementById("re-sub").textContent =
-    `매매·전세 기준점 ${base} · 그래프를 클릭하면 그 달이 기준점이 됩니다` + (re.rebase ? " (같은 달을 다시 누르면 해제)" : "");
-  const missing = RE_SERIES.filter(([sid]) => re.data.series[sid] && !reSource(sid, key)).map(([, n]) => n);
+  document.getElementById("re-sub").textContent = {
+    multi: `매매·전세 기준점 ${base} · 그래프를 클릭하면 그 달이 기준점이 됩니다` + (re.rebase ? " (같은 달을 다시 누르면 해제)" : ""),
+    deals: "아파트 매매·전세·월세 거래량 (국토교통부 실거래가, 계약일 기준)",
+    khai: "주택구입부담지수 (한국주택금융공사 K-HAI, 분기)",
+    conv: "전월세전환율과 대출 금리 (2011.01~)",
+  }[re.sub];
+  if (re.sub === "conv") reConv2(key, from, to);
+  const missing = RE_SERIES.filter(([sid]) => reInSub(sid) && re.data.series[sid] && !reSource(sid, key)).map(([, n]) => n);
   // 상위 지역 값으로 대신 보여주는 것들: {상위지역: [지표들]}
   const borrowed = {};
   for (const [sid, n] of RE_SERIES) {
     const src = re.data.series[sid] && reSource(sid, key);
-    if (src && src !== key && re.on.has(sid)) (borrowed[reTitle(src)] ||= []).push(n);
+    if (reInSub(sid) && src && src !== key && re.on.has(sid)) (borrowed[reTitle(src)] ||= []).push(n);
+  }
+  const common = Object.entries(borrowed).map(([p, ns]) => ` ${ns.join("·")}은(는) 이 지역 자료가 없어 ${p} 값을 보여줍니다.`).join("") +
+    (missing.length ? ` 이 지역은 ${missing.join("·")} 자료가 없습니다.` : "");
+  if (!multi) {
+    const subNote = { deals: dealNote, khai: () => khaiNote(key), conv: () => convNote(key) }[re.sub];
+    document.getElementById("re-note").textContent = (subNote() + common).trim();
+    return;
   }
   document.getElementById("re-note").textContent =
     `출처: KB부동산 월간 주택 시계열(${re.data.source_file}, 아파트 기준). 선마다 자기 눈금으로 그려서 모양을 비교하며, 정확한 값은 마우스를 올리면 나옵니다.` +
-    Object.entries(borrowed).map(([p, ns]) => ` ${ns.join("·")}은(는) 이 지역 자료가 없어 ${p} 값을 보여줍니다.`).join("") +
-    (missing.length ? ` 이 지역은 ${missing.join("·")} 자료가 없습니다.` : "") +
+    common +
     (re.data.joined?.[key] ? ` ${Object.entries(re.data.joined[key].since).length ? Object.values(re.data.joined[key].since)[0] : ""}부터는 ` +
       `${re.data.joined[key].from}(광주+전남) 값으로 이어 붙였습니다(지역 범위가 넓어져 값이 튈 수 있음).` : "") +
     (re.data.error ? ` ⚠ 최신 KB 자료를 받지 못해 이전 자료를 보여줍니다 (${re.data.error}).` : "") +
-    unsoldNote(key) + dealNote();
+    unsoldNote(key) +
+    (re.on.has("ktb10") && re.data.series.ktb10 ? ` 장기채금리: ${re.data.series.ktb10.meta.source}, 지역과 상관없이 전국 공통 값.` : "");
+}
+
+// 전월세전환율 탭의 두 번째 차트: 전월세전환율 − 전세자금대출 금리(차이)와 월세거래비율
+function reConv2(key, from, to) {
+  const inRange = (p) => p.filter(([d]) => d >= from && d <= to);
+  const cs = reSource("conv", key), js = reSource("jeonse_rate", key);
+  const rate = new Map(js ? rePoints("jeonse_rate", js) : []);
+  const gap = inRange((cs ? rePoints("conv", cs) : []).filter(([d]) => rate.has(d))
+    .map(([d, v]) => [d, +(v - rate.get(d)).toFixed(3)]));
+  // 월세거래비율 = 월세 ÷ (전세 + 월세) 거래 건수
+  const dj = reSource("deal_jeonse", key), dw = reSource("deal_wolse", key);
+  const jm = new Map(dj ? rePoints("deal_jeonse", dj) : []);
+  const share = inRange((dw ? rePoints("deal_wolse", dw) : []).filter(([d, w]) => jm.has(d) && jm.get(d) + w > 0)
+    .map(([d, w]) => [d, +(w / (jm.get(d) + w) * 100).toFixed(2)]));
+  const sets = [];
+  const gapLab = cs && cs !== key ? `전환율−전세금리(${cs.split("/").pop()})` : "전환율−전세금리";
+  const shareLab = dw && dw !== key ? `월세거래비율(${dw.split("/").pop()})` : "월세거래비율";
+  if (gap.length) {
+    sets.push(line("기준(0)", [[gap[0][0], 0], [gap.at(-1)[0], 0]], alpha(css("--muted"), 0.9), {
+      unit: "%p", yAxisID: "y", borderWidth: 1.5, borderDash: [6, 5], noHover: true, endText: "" }));
+    sets.push(line(`${gapLab} (차이)`, gap, "#2b3fd6", { unit: "%p", yAxisID: "y", borderWidth: 2.5,
+      endText: `${gapLab} ${gap.at(-1)[1].toFixed(2)}%p` }));
+  }
+  if (share.length) {
+    const provTs = re.molit ? new Date(`${re.molit.provisional_from}-01T00:00`).getTime() : Infinity;
+    sets.push(line(shareLab, share, "#d63a3a", { unit: "%", yAxisID: "y1", borderWidth: 2.5,
+      segment: { borderDash: (c) => (c.p1.parsed.x >= provTs ? [4, 4] : undefined) },
+      valueFmt: (v) => `${Math.round(v)}%`,   // 소수점 없이 (사용자 요청)
+      endText: `${shareLab} ${Math.round(share.at(-1)[1])}%` }));
+  }
+  const opts = baseOptions({ freq: "M", y1: share.length > 0, yUnit: "%p", y1Unit: "%" });
+  opts.scales.y.grace = "4%";
+  if (opts.scales.y1) Object.assign(opts.scales.y1, { grace: "4%", ticks: { ...opts.scales.y1.ticks, precision: 0 } });   // 눈금도 정수만
+  // 이 차트에 마우스를 올리면 위 차트에도 같은 달을 함께 표시 (사용자 요청)
+  opts.onHover = (evt, _els, chart) => reHoverSync(chart, charts["chart-re"], evt);
+  opts.scales.x.min = new Date(`${from}T00:00`).getTime();   // 자료가 늦게 시작해도 2011년 1월부터 그림
+  opts.layout = { padding: { top: 34, right: 160 } };
+  opts.plugins.legend.display = false;
+  opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
+  if (charts["chart-re2"]) charts["chart-re2"].destroy();
+  charts["chart-re2"] = new Chart(document.getElementById("chart-re2"),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines, endLabels] });
+  // 마우스가 아래 차트 밖으로 나가면 위 차트의 표시도 지운다
+  document.getElementById("chart-re2").onmouseleave = () => {
+    const c = charts["chart-re2"]; if (c) reHoverSync(c, charts["chart-re"], { type: "mouseout", x: -1, y: -1 });
+  };
+  document.getElementById("re-title2").textContent = `${reTitle(key)} - 월세거래비율`;
+}
+
+// src 차트에서 마우스가 가리키는 달을 dst 차트에도 표시 (세로선 + 값 상자). 차트 밖으로 나가면 지움
+function reHoverSync(src, dst, evt) {
+  if (!dst) return;
+  const a = src.chartArea;
+  const out = evt.type === "mouseout" || evt.x < a.left || evt.x > a.right || evt.y < a.top || evt.y > a.bottom;
+  const px = dst.scales.x.getPixelForValue(src.scales.x.getValueForPixel(evt.x));
+  const pos = { native: true, x: px, y: dst.chartArea.top + 10 };
+  const items = out || px < dst.chartArea.left || px > dst.chartArea.right ? [] : Chart.Interaction.modes.nearestEach(dst, pos);
+  dst.setActiveElements(items);
+  dst.tooltip.setActiveElements(items, pos);
+  dst.update("none");
+}
+
+// 전월세전환율 탭 안내
+function convNote(key) {
+  const c = re.data.series.conv;
+  let t = " 전월세전환율: 한국부동산원 아파트 전월세전환율(전세 보증금을 월세로 바꿀 때의 연 이율, 월별)." +
+    " 주택담보대출·전세자금대출: 한국은행 예금은행 신규취급액 금리, 지역과 상관없이 전국 공통 값(전세자금대출은 2015년부터)." +
+    " 아래 차트의 차이 = 전월세전환율 − 전세자금대출 금리: 0보다 크면 월세로 사는 비용이 전세대출 이자보다 비싸다는 뜻입니다." +
+    " 월세거래비율 = 월세 ÷ (전세+월세) 거래 건수 (국토교통부 아파트 실거래가, 거래량 탭과 같은 기준). 지난달은 신고 중이라 점선.";
+  if (!c) t += " ⚠ 전월세전환율 자료를 아직 받지 못했습니다.";
+  const g = re.molit?.progress?.rent;
+  if (g) t += ` 전월세 거래 과거 자료는 매일 채우는 중입니다(${g.oldest.slice(0, 4)}.${g.oldest.slice(4)}~, ${g.pct}%).`;
+  return t;
+}
+
+// 주택구입부담지수 안내
+function khaiNote(key) {
+  const k = re.data.series.khai;
+  if (!k || !re.on.has("khai")) return "";
+  const src = reSource("khai", key);
+  const first = src ? rePoints("khai", src)[0]?.[0] : null;
+  return ` 주택구입부담지수: ${k.meta.source}, 분기 자료라 그 분기 석 달에 같은 높이(계단 모양)로 표시. 100이면 중간 소득 가구가 소득의 약 25%를 주택담보대출 상환에 쓰는 수준이며, 클수록 부담이 큽니다.` +
+    (first ? ` 점선은 이 지역의 장기평균(${first.slice(0, 4)}년~)입니다.` : "");
 }
 
 // 거래량 안내 (출처, 신고 중인 달, 과거 자료 채우는 진행 상황)
@@ -298,13 +461,21 @@ async function reInit() {
     try {
       const e = await fetch(window.STATIC_DATA_URL ? `${window.STATIC_DATA_URL}?t=${Date.now()}` : "/api/data").then((x) => x.json());
       // 미분양 지역 키('대구광역시/수성구')를 KB 지역 키('서울특별시/강남11개구/강남구' 등)에 맞춘다
-      for (const sid of ["unsold", "unsold_done"]) {
+      for (const sid of ["unsold", "unsold_done", "khai", "ktb10", "conv", "mort_rate", "jeonse_rate",
+        "supply_permit", "supply_start", "supply_sale"]) {
         const u = e.realestate?.[sid];
         if (!u || !Object.keys(u.data).length) continue;
         const data = {};
+        if (u.meta?.national) {   // 장기채금리처럼 전국 공통 값은 모든 지역에 같은 선
+          for (const r of re.data.regions) data[r.key] = u.data["전국"];
+          re.data.series[sid] = { ...u, data };
+          continue;
+        }
         for (const r of re.data.regions) {
           const top = r.key.split("/")[0];
-          const cands = r.level === 0 ? [top] : [`${top}/${r.name}`, `${top}/${r.name}시`, `${top}/${r.name.replace(/시$/, "")}`];
+          // 부동산원 전월세전환율은 '대구광역시/수성'처럼 끝 글자(구·시·군)가 없어서 떼고도 찾아본다
+          const cands = r.level === 0 ? [top] : [`${top}/${r.name}`, `${top}/${r.name}시`, `${top}/${r.name.replace(/시$/, "")}`,
+            `${top}/${r.name.replace(/(구|시|군)$/, "")}`];
           const hit = cands.find((c) => u.data[c]);
           if (hit) data[r.key] = u.data[hit];
         }
@@ -315,6 +486,10 @@ async function reInit() {
       const m = await fetch(window.STATIC_MOLIT_URL ? `${window.STATIC_MOLIT_URL}?t=${Date.now()}` : "/api/molit").then((x) => x.json());
       if (m.provisional_from) reDeals(m);
     } catch { /* 거래량을 못 받아도 나머지는 그대로 */ }
+    try {
+      const p = await fetch(window.STATIC_PERMITS_URL ? `${window.STATIC_PERMITS_URL}?t=${Date.now()}` : "/api/permits").then((x) => x.json());
+      if (p.series) supPermits(p);
+    } catch { /* 구 단위 인허가를 못 받아도 나머지는 그대로 (시·도 값) */ }
   } catch (e) {
     document.getElementById("re-title").textContent = "KB부동산 자료를 불러오지 못했습니다";
     document.getElementById("re-note").textContent = String(e.message || e);
@@ -337,6 +512,12 @@ async function reInit() {
     reChips(); reRender();
   });
   document.getElementById("re-search").addEventListener("input", reTree);
+  document.getElementById("re-subtabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sub]"); if (!b || b.dataset.sub === re.sub) return;
+    re.sub = b.dataset.sub;
+    for (const x of document.querySelectorAll("#re-subtabs [data-sub]")) x.setAttribute("aria-selected", String(x === b));
+    reChips(); reRender();
+  });
   document.getElementById("re-chips").addEventListener("click", (e) => {
     const b = e.target.closest(".re-chip"); if (!b || b.disabled) return;
     const sid = b.dataset.sid; re.on.has(sid) ? re.on.delete(sid) : re.on.add(sid);

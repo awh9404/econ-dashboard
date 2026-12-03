@@ -118,6 +118,15 @@ def generate(today: date | None = None) -> dict[str, Series]:
         apt.append((f"{m}-01", lvl))
     k = 100 / dict(apt).get(f"{today.year}-01-01", apt[-1][1])
     raw["kr_house_seoul_apt"] = [(d, round(v * k, 2)) for d, v in apt]
+    # 국고채 10년 월평균(2000.10~): 장기채금리 (부동산 멀티차트)
+    ktb_m = list(_months("2000-10", last_ym))
+    raw["kr_ktb10_m"] = [(f"{m}-01", round(v, 3)) for m, v in
+                         zip(ktb_m, _walk(rng, len(ktb_m), 8.0, 0.15, 1.3, 9.0, 0.02, 3.5))]
+
+    # 전세자금대출 금리(2015.01~): 부동산 전월세전환율 차트
+    jl_m = list(_months("2015-01", last_ym))
+    raw["kr_jeonse_loan"] = [(f"{m}-01", round(v, 2)) for m, v in
+                             zip(jl_m, _walk(rng, len(jl_m), 3.5, 0.08, 2.3, 6.0, 0.02, 3.8))]
 
     # 대출행태서베이: START ~ 이번 분기(전망)
     quarters = []

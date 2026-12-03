@@ -163,6 +163,20 @@ def parse_period(label: str, prev_year: int | None) -> tuple[int, int] | None:
     return None
 
 
+# 가격지수·전세가율은 0이 나올 수 없는 값. KB가 없어진 지역(2026.7 개편된 인천 중구·동구·서구 등)의 빈 달에
+# 0을 넣어 두어서 그래프가 바닥으로 꽂히므로, 이 지표들의 0은 '자료 없음'으로 본다
+NO_ZERO = {"sale", "jeonse", "ratio", "rent"}
+
+
+def cell_value(sid: str, v) -> float | None:
+    """엑셀 칸 값 → 숫자 (숫자가 아니거나, 0이 될 수 없는 지표의 0이면 None)."""
+    try:
+        x = round(float(v), 3)
+    except (TypeError, ValueError):
+        return None
+    return None if x == 0 and sid in NO_ZERO else x
+
+
 def month_no(y: int, m: int) -> int:
     return (y - BASE_YEAR) * 12 + (m - 1)
 
@@ -329,11 +343,9 @@ def parse(data: bytes) -> dict:
             year = p[0]
             mn = month_no(*p)
             for c, k in colkey.items():
-                v = vals.get(c)
-                try:
-                    data_by_key[k][mn] = round(float(v), 3)
-                except (TypeError, ValueError):
-                    pass
+                x = cell_value(sid, vals.get(c))
+                if x is not None:
+                    data_by_key[k][mn] = x
         packed = {}
         for k, d in data_by_key.items():
             if not d:
@@ -362,7 +374,7 @@ def fetch(prev: dict | None = None) -> dict:
 
 
 # ── 내 PC 서버용 캐시 ─────────────────────────────────────────────────
-VERSION = 3  # 읽는 방식이 바뀌면 올려서 다시 읽게 함
+VERSION = 4  # 읽는 방식이 바뀌면 올려서 다시 읽게 함 (4: 지수의 0을 빈칸으로)
 CACHE = Path(__file__).resolve().parent / "cache" / "kb.json"
 _lock = threading.Lock()
 

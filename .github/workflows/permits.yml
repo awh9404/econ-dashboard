@@ -1,0 +1,56 @@
+# 세움터(건축HUB) 인허가 자료로 시·군·구별 아파트 인허가 물량을 1시간마다 조금씩 받아 쌓는다.
+# - 전국 법정동(약 1만 9천 곳)을 동마다 한 번씩 받아야 해서 처음엔 며칠 걸리고,
+#   다 받은 뒤에는 동마다 30일이 지나면 다시 받는다 (오래된 것부터).
+# - 받은 결과(permits_state.json)는 permits-data 브랜치에 저장한다. 사이트 갱신(pages.yml)과 내 PC 서버는 여기서 가져간다.
+name: 세움터 인허가 받기
+
+on:
+  schedule:
+    - cron: "43 * * * *"   # 매시 43분
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+
+permissions:
+  contents: write           # permits-data 브랜치에 결과 저장
+
+concurrency:
+  group: permits
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: XML을 안전하게 읽는 도구 설치 (지역 이름 규칙을 molit.py에서 가져옴)
+        run: pip install defusedxml==0.7.1
+      - name: 지난번까지 받은 것 가져오기
+        run: |
+          mkdir -p cache
+          if git fetch --depth=1 origin permits-data; then
+            git show FETCH_HEAD:permits_state.json > cache/permits.json
+          else
+            echo "처음 실행: 저장된 자료 없음"
+          fi
+      - name: 인허가 받기 (최대 25분)
+        env:
+          DATAGOKR_TRADE_KEY: ${{ secrets.DATAGOKR_TRADE_KEY }}
+          PERMITS_DEADLINE_S: "1500"
+        run: python -u permits.py
+      - name: 결과를 permits-data 브랜치에 저장
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp cache/permits.json "$RUNNER_TEMP/out/permits_state.json"
+          cd "$RUNNER_TEMP/out"
+          git init -q -b permits-data
+          git add permits_state.json
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "세움터 인허가 자료 갱신"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" permits-data
