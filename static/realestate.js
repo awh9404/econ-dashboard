@@ -73,11 +73,25 @@ const reSource = (sid, key) => {
 const reTitle = (key) => key.split("/").filter((p, i, a) => i === a.length - 1 || !/개구$/.test(p)).join(" ");
 
 /* ── 지역 목록 ──────────────────────────────────── */
+// KB ㎡당 아파트 평균매매가(최신 달, 만원/㎡). 없으면 null
+function rePrice(key) {
+  const v = re.data.series.price?.data[key];
+  if (!v) return null;
+  for (let i = v[1].length - 1; i >= 0; i--) if (v[1][i] != null) return v[1][i];
+  return null;
+}
+
 function reTree() {
   const box = document.getElementById("re-tree");
   const q = document.getElementById("re-search").value.trim().replace(/\s/g, "");
   const kids = {};
   for (const r of re.data.regions) if (!RE_HIDE.has(r.key)) (kids[r.parent || ""] ||= []).push(r);
+  // 시·도 아래 지역은 비싼 곳(KB ㎡당 아파트 평균매매가, 최신 달)부터.
+  // KB가 가격을 안 내는 곳(지방 도의 시·군 등)은 그 뒤에 인구(주민등록인구, 최신 달) 많은 순
+  const rank = (r) => [rePrice(r.key) ?? -1, re.pop?.[r.key] ?? -1];
+  for (const [p, list] of Object.entries(kids)) {
+    if (p) list.sort((a, b) => { const [pa, na] = rank(a), [pb, nb] = rank(b); return pb - pa || nb - na; });
+  }
   const tops = (kids[""] || []).slice().sort((a, b) => {
     const ia = RE_TOP_ORDER.indexOf(a.name), ib = RE_TOP_ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
@@ -480,6 +494,18 @@ async function reInit() {
           if (hit) data[r.key] = u.data[hit];
         }
         re.data.series[sid] = { ...u, data };
+      }
+      // 주민등록인구('충청북도/청주시/상당구')를 KB 지역 키에 맞춘다 (KB는 '양산'처럼 '시'를 뗀 이름도 있음)
+      const pop = e.realestate?.population?.data;
+      if (pop) {
+        re.pop = {};
+        for (const r of re.data.regions) {
+          if (r.level === 0 || /개구$/.test(r.name)) continue;
+          const parts = r.key.split("/").filter((x) => !/개구$/.test(x));
+          const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
+          const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => pop[c] != null);
+          if (hit) re.pop[r.key] = pop[hit];
+        }
       }
     } catch { /* 미분양을 못 받아도 KB 그래프는 그대로 */ }
     try {

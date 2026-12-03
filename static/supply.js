@@ -103,7 +103,7 @@ function supRender(key) {
   const G = isGu ? SUP.gu[key] : null;   // 구·시·군을 골랐고 세움터 자료가 다 받아졌으면 연도별 차트는 이것으로
   document.getElementById("re-title").textContent = reTitle(key);
   document.getElementById("re-sub").textContent = G
-    ? `아파트 인허가 (세움터, ${reTitle(key)}) · 착공·분양 (국토교통부, 시·도 단위라 ${reTitle(src || key)} 값)`
+    ? `아파트 인허가 (세움터, ${reTitle(key)})`
     : "아파트 인허가·착공·분양 (국토교통부, 시·도 단위)" + (src && src !== key ? ` · 시·도 자료라 ${reTitle(src)} 값` : "");
   const srcName = src && src !== key ? ` (${reTitle(src)})` : "";
   document.getElementById("sup-diff-title").textContent = `인허가·착공·분양 차이${srcName}`;
@@ -114,11 +114,16 @@ function supRender(key) {
     document.getElementById("re-note").textContent = "공급물량 자료를 아직 받지 못했습니다 (새로고침을 눌러 보세요).";
     return;
   }
-  supYearly(S, G, key);
-  supMonthly(S, key);
+  // 구·시·군을 고르면 연도별 인허가 차트만 (월별 착공·분양 차트, 차이 표, 월별 표는 시·도 자료라 숨김 — 사용자 요청)
+  document.getElementById("chart-sup2").closest(".sup-panel").hidden = isGu;
+  document.querySelector("#re-supply .sup-grid").hidden = isGu;
+  supYearly(S, G, key, isGu);
+  if (isGu) { if (charts["chart-sup2"]) { charts["chart-sup2"].destroy(); delete charts["chart-sup2"]; } }
+  else supMonthly(S, key);
   const lastN = Math.max(...Object.values(S).map((s) => s.last ?? -1));
   const lastD = reMonth(lastN);
   const ended = ["광주광역시", "전라남도"].includes(src);
+  if (G) { document.getElementById("re-note").textContent = "출처:" + supGuNote(isGu, G); return; }
   document.getElementById("re-note").textContent =
     "출처: 국토교통부 주택건설 인허가실적·착공실적(아파트), 공동주택 분양실적(분양+임대+조합 합계, KOSIS). " +
     "분양 자료가 2013년부터 있어서 인허가·착공·분양 모두 2013년부터 보여줍니다. 인허가는 월별 누계에서 당월 값을 계산했습니다. " +
@@ -133,12 +138,12 @@ function supGuNote(isGu, G) {
   const g = SUP.guInfo?.progress;
   const prog = g ? ` (지금 ${g.sgg_done}/${g.sgg_total}개 시·군·구 받음)` : "";
   if (!G) return ` 구 단위 아파트 인허가는 세움터 자료를 매일 조금씩 받아 채우는 중이라, 이 지역은 아직 시·도 값을 보여줍니다${prog}.`;
-  return " 맨 위 연도별 인허가는 세움터(건축HUB) 주택인허가·건축인허가에서 공동주택 30세대 이상만 세대 수로 센 값입니다" +
+  return " 세움터(건축HUB) 주택인허가·건축인허가에서 공동주택 30세대 이상만 세대 수로 센 값입니다" +
     " (같은 단지가 두 번 잡힌 것은 한 번만, 승인·허가일 기준 연도, 올해는 지금까지). 국토부 공식 통계와 기준이 달라 합계가 다를 수 있습니다.";
 }
 
 /* ── ① 연도별 차트 + ② 연도별 표 ─────────────────── */
-function supYearly(S, G, key) {
+function supYearly(S, G, key, isGu) {
   const sum = (s, y) => {
     let t = 0, n = 0;
     for (let mm = 0; mm < 12; mm++) { const v = s.m.get((y - 1986) * 12 + mm); if (v != null) { t += v; n++; } }
@@ -155,7 +160,7 @@ function supYearly(S, G, key) {
   // ① 차트 (구를 골랐으면 세움터 막대만 — 착공·분양은 시·도 자료라 섞지 않음)
   if (G) supGuChart(G, key);
   else supStateChart(rows, y0, y1);
-  supDiffTable(S, yearRows, lastY);
+  if (!isGu) supDiffTable(S, yearRows, lastY);
 }
 
 function supGuChart([g0, gv], key) {

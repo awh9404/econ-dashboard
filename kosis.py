@@ -187,6 +187,37 @@ def fetch_conv(key: str, today: date | None = None) -> dict:
     return {k: pack(v) for k, v in out.items() if v}
 
 
+# ── 행정안전부 주민등록인구 (시·군·구, 최신 달): 지역 목록을 인구순으로 정렬하는 데 쓴다 ─────────
+def fetch_population(key: str) -> dict:
+    """{'month': '2026-11', 'data': {'충청북도/청주시/상당구': 192286, ...}} (전국·전남광주 묶음은 뺌)."""
+    rows = _get({"apiKey": key, "orgId": "101", "tblId": "DT_1B040A3", "itmId": "T20", "objL1": "ALL",
+                 "prdSe": "M", "newEstPrdCnt": "1"})
+    names = {str(r.get("C1", "")): str(r.get("C1_NM", "")).strip() for r in rows}
+    out, month = {}, None
+    for r in rows:
+        code, name, v = str(r.get("C1", "")), str(r.get("C1_NM", "")).strip(), _num(r.get("DT"))
+        if v is None or code == "00" or len(code) not in (2, 5):
+            continue
+        month = month or f"{str(r.get('PRD_DE'))[:4]}-{str(r.get('PRD_DE'))[4:6]}"
+        sido = names.get(code[:2], "")
+        if sido == "전남광주통합특별시":   # 2026 통합: 광주 5개 구 / 전남 시·군으로 나눠 (KB 지역에 맞춤)
+            if len(code) == 2:
+                continue
+            sido = "광주광역시" if name in GWANGJU_GU else "전라남도"
+        if len(code) == 2:
+            out[sido] = int(v)
+            continue
+        parent = names.get(code[:4] + "0", "")
+        # 시 아래 구(청주시 상당구 등): 코드 끝이 0이 아니고, 끝이 0인 같은 앞자리 지역이 '시'일 때
+        if code[4] != "0" and parent.endswith("시") and name.endswith("구"):
+            out[f"{sido}/{parent}/{name}"] = int(v)
+        else:
+            out[f"{sido}/{name}"] = int(v)
+    if not out:
+        raise SourceError("주민등록인구: 자료가 비어 있음")
+    return {"month": month, "data": out}
+
+
 # ── 국토교통부 주택 공급: 아파트 인허가·착공, 공동주택 분양 (시·도, 월별) ─────────────
 # (키, 통계표, 시작, 고정 분류, 누계 여부)  인허가는 '월별 누계'라 당월 = 이번 달 누계 − 지난달 누계
 SUPPLY = [

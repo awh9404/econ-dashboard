@@ -106,6 +106,14 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_supply", "name": "공급물량(국토교통부)", "message": msg})
+    # 주민등록인구(시·군·구, 최신 달): 지역 목록 정렬용. 실패하면 이전 값을 유지
+    pop_data = (prev or {}).get("population")
+    if kkey:
+        try:
+            pop_data = kosis.fetch_population(kkey)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_pop", "name": "주민등록인구(행정안전부)", "message": msg})
     # 주택금융공사 주택구입부담지수(K-HAI, 시·도, 분기): 키 필요 없음. 실패하면 이전 값을 유지
     hf_data = (prev or {}).get("hf")
     try:
@@ -115,7 +123,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
     return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
-            "supply": supply_data}
+            "supply": supply_data, "population": pop_data}
 
 
 def load_cache() -> dict | None:
@@ -252,6 +260,8 @@ def build(cache: dict, today: date | None = None) -> dict:
                                        "source": "한국주택금융공사 주택구입부담지수(K-HAI)"},
                               "data": cache["hf"]["khai"]}
 
+    if cache.get("population"):   # 지역 목록 정렬용 (차트에는 안 그림)
+        realestate["population"] = cache["population"]
     if cache.get("conv"):
         realestate["conv"] = {"meta": {"name": "전월세전환율", "unit": "%",
                                        "source": "한국부동산원 전월세전환율(아파트)"},

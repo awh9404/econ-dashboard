@@ -47,6 +47,8 @@ SERIES = [
     ("sale_outlook", "25.KB부동산 매매가격 전망지수", "매매전망지수", "매매전망", "지수"),
     ("jeonse_outlook", "26.KB부동산 전세가격 전망지수", "전세전망지수", "전세전망", "지수"),
     ("rent", "9.KB아파트 월세지수", None, "월세", "지수"),
+    # 지역 목록을 비싼 곳부터 정렬하는 데 쓴다 (차트에는 안 그림). 2행(시·도·시)과 3행(구)에 지역 이름이 나뉘어 있음
+    ("price", "47.㎡당아파트평균매매", None, "㎡당 아파트 평균매매가", "만원/㎡"),
 ]
 
 # 매매 시트 2행에 나오는 이름 중 '최상위'로 둘 것 (나머지 2행 이름은 바로 앞 최상위의 하위)
@@ -165,7 +167,7 @@ def parse_period(label: str, prev_year: int | None) -> tuple[int, int] | None:
 
 # 가격지수·전세가율은 0이 나올 수 없는 값. KB가 없어진 지역(2026.7 개편된 인천 중구·동구·서구 등)의 빈 달에
 # 0을 넣어 두어서 그래프가 바닥으로 꽂히므로, 이 지표들의 0은 '자료 없음'으로 본다
-NO_ZERO = {"sale", "jeonse", "ratio", "rent"}
+NO_ZERO = {"sale", "jeonse", "ratio", "rent", "price"}
 
 
 def cell_value(sid: str, v) -> float | None:
@@ -330,6 +332,10 @@ def parse(data: bytes) -> dict:
                     owner = max((s for s, _ in starts if s <= c), default=None)
                     if owner in start_key:
                         colkey[c] = start_key[owner]
+        elif sid == "price":
+            # 2행(시·도·시)과 3행(구)을 열 순서대로 합쳐 지역 이름 목록으로
+            row = {**head.get(3, {}), **head.get(2, {})}
+            colkey = _align(sorted((c, v) for c, v in row.items() if c > 0), regions)
         else:
             # 지역이 한 행(2행)에 모두 나열된 시트
             row = head.get(2, {})
@@ -374,7 +380,7 @@ def fetch(prev: dict | None = None) -> dict:
 
 
 # ── 내 PC 서버용 캐시 ─────────────────────────────────────────────────
-VERSION = 4  # 읽는 방식이 바뀌면 올려서 다시 읽게 함 (4: 지수의 0을 빈칸으로)
+VERSION = 5  # 읽는 방식이 바뀌면 올려서 다시 읽게 함 (4: 지수의 0을 빈칸으로, 5: ㎡당 평균매매가 추가)
 CACHE = Path(__file__).resolve().parent / "cache" / "kb.json"
 _lock = threading.Lock()
 
