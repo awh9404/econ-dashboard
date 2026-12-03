@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import dataset
+import kb
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -54,6 +55,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": "데이터를 만드는 중 오류가 났습니다. 서버 창을 확인하세요."},
                                            ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/kb":
+            force = parse_qs(url.query).get("refresh") == ["1"]
+            data = kb.get(float(load_config().get("cache_hours", 6)), force=force)
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
             return
 
         rel = "index.html" if url.path in ("/", "") else url.path.lstrip("/")

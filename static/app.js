@@ -41,6 +41,7 @@ function fmt(v, unit) {
     case "%p": return n(2) + "%p";
     case "원": return n(1) + "원";
     case "억달러": return n(0) + "억달러";
+    case "호": return n(0) + "호";
     case "지수": return n(0);
     default: return n(2) + (unit ? " " + unit : "");
   }
@@ -425,7 +426,7 @@ const endLabels = {
       const meta = chart.getDatasetMeta(i);
       const pt = meta.data.at(-1);
       if (!pt || meta.hidden) return null;
-      return { y: pt.y, x: pt.x, color: ds.borderColor, text: `${ds.short || ds.label} ${ds.data.at(-1).y.toFixed(2)}` };
+      return { y: pt.y, x: pt.x, color: ds.borderColor, text: ds.endText ?? `${ds.short || ds.label} ${ds.data.at(-1).y.toFixed(2)}` };
     }).filter(Boolean).sort((p, q) => p.y - q.y);
     for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 15);
     ctx.save();
@@ -493,6 +494,7 @@ function showTab() {
     $(`#tab-${t}`).hidden = t !== name;
     $(`#tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
   }
+  if (name === "realestate" && window.reInit) window.reInit();  // 부동산 자료는 처음 열 때 불러옴
 }
 
 document.addEventListener("DOMContentLoaded", () => {

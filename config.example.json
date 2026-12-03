@@ -1,6 +1,7 @@
 {
   "ecos_api_key": "",
   "fred_api_key": "",
+  "kosis_api_key": "",
   "cache_hours": 6,
   "port": 8765
 }

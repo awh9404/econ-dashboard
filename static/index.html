@@ -10,6 +10,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js" defer></script>
 <script src="app.js" defer></script>
+<script src="realestate.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -123,10 +124,30 @@
   </section>
 </main>
 
-<main id="tab-realestate" role="tabpanel" aria-labelledby="tab-btn-realestate" hidden>
-  <section class="panel empty">
-    <h2>부동산 지표</h2>
-    <p>아직 추가된 부동산 지표가 없습니다. 보고 싶은 지표(예: 아파트 매매·전세 가격지수, 거래량, 미분양)를 알려주시면 이 탭에 차트로 추가합니다.</p>
+<main id="tab-realestate" class="re" role="tabpanel" aria-labelledby="tab-btn-realestate" hidden>
+  <aside class="re-side" aria-label="기간과 지역 선택">
+    <div class="re-block">
+      <div class="re-label">기간</div>
+      <div class="re-period">
+        <select id="re-y0" aria-label="시작 연도"></select><select id="re-m0" aria-label="시작 월"></select>
+        <span>~</span>
+        <select id="re-y1" aria-label="끝 연도"></select><select id="re-m1" aria-label="끝 월"></select>
+      </div>
+    </div>
+    <div class="re-block re-block-tree">
+      <div class="re-label">지역</div>
+      <input id="re-search" type="search" placeholder="지역 검색 (예: 해운대)" aria-label="지역 검색">
+      <div id="re-tree" class="re-tree" role="radiogroup" aria-label="지역"></div>
+    </div>
+  </aside>
+  <section class="re-main panel" aria-live="polite">
+    <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
+    <div class="re-head">
+      <h2 id="re-title">불러오는 중…</h2>
+      <p id="re-sub" class="re-sub"></p>
+    </div>
+    <div class="chart-box re-chart"><canvas id="chart-re" aria-label="선택한 지역의 KB부동산 지표"></canvas></div>
+    <p class="note" id="re-note"></p>
   </section>
 </main>
 

@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 import dataset
+import kb
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -28,6 +29,7 @@ def load_keys() -> dict:
     return {
         "ecos_api_key": os.environ.get("ECOS_API_KEY") or cfg.get("ecos_api_key", ""),
         "fred_api_key": os.environ.get("FRED_API_KEY") or cfg.get("fred_api_key", ""),
+        "kosis_api_key": os.environ.get("KOSIS_API_KEY") or cfg.get("kosis_api_key", ""),
     }
 
 
@@ -66,12 +68,34 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     (OUT / "cache.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
     (OUT / ".nojekyll").write_text("", encoding="utf-8")
+
+    # KB부동산: 지난번 사이트의 kb.json을 받아 두고, KB 자료실에 새 파일이 있을 때만 새로 받는다.
+    # KB 쪽이 실패해도 경제지표 배포는 막지 않는다 (이전 kb.json 유지).
+    prev_kb = None
+    kb_url = os.environ.get("PREV_KB_URL")
+    if kb_url:
+        try:
+            with urllib.request.urlopen(kb_url, timeout=60) as r:
+                prev_kb = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            print(f"이전 kb.json 없음({e})")
+    else:
+        prev_kb = kb.load_cache()
+    try:
+        kb_out = kb.fetch(prev_kb)
+        print(f"KB부동산: {kb_out['source_file']} (지역 {len(kb_out['regions'])}곳)")
+    except Exception as e:  # noqa: BLE001
+        print(f"[KB 받기 실패] {e}")
+        kb_out = prev_kb or {"error": str(e)}
+        if prev_kb:
+            kb_out["error"] = str(e)
+    (OUT / "kb.json").write_text(json.dumps(kb_out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 

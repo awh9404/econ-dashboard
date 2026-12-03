@@ -127,7 +127,11 @@ def generate(today: date | None = None) -> dict[str, Series]:
         q += 1
         if q > 4:
             y, q = y + 1, 1
+    unsold_months = list(_months("2007-01", shift_month(cur_ym, -2)))
     for key in RAW:
+        if key.startswith("unsold_"):
+            raw[key] = [(f"{m}-01", round(v)) for m, v in
+                        zip(unsold_months, _walk(rng, len(unsold_months), 3000, 300, 0, 20000, 0.03, 3000))]
         if key.startswith("svy_"):
             base = {"attitude": 0, "risk": 15, "demand": 15}[key.split("_")[1]]
             raw[key] = [(d, round(v)) for d, v in

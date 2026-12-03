@@ -10,15 +10,16 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import calc
+import kosis
 import sample
-from indicators import FULL_START, RAW, START, SURVEY_GROUPS
+from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
 from sources import SourceError, fetch_ecos, fetch_fred
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
 _lock = threading.Lock()
 VERBOSE = bool(os.environ.get("GITHUB_ACTIONS"))  # GitHub에서는 지표별 진행 상황을 기록
-CACHE_VERSION = 12  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
+CACHE_VERSION = 13  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
 
 
 # ── 수집 ────────────────────────────────────────────────────────────
@@ -79,7 +80,17 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
                 else:
                     raw[sid] = fake[sid]
                     sample_ids.append(sid)
-    return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors}
+    # KOSIS 미분양(시·군·구): 키가 있으면 받고, 실패하면 이전 값을 유지
+    kosis_data = (prev or {}).get("kosis")
+    kkey = (config.get("kosis_api_key") or "").strip()
+    if kkey:
+        try:
+            kosis_data = kosis.fetch_unsold(kkey, kosis_data, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_unsold", "name": "미분양(KOSIS)", "message": msg})
+    return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
+            "kosis": kosis_data}
 
 
 def load_cache() -> dict | None:
@@ -101,10 +112,10 @@ def get(config: dict, force: bool = False) -> dict:
     with _lock:
         cache = load_cache()
         hours = float(config.get("cache_hours", 6))
-        has_keys = bool((config.get("ecos_api_key") or "").strip()), bool((config.get("fred_api_key") or "").strip())
+        has_keys = tuple(bool((config.get(f"{n}_api_key") or "").strip()) for n in ("ecos", "fred", "kosis"))
         stale = (cache is None or force
                  or time.time() - cache.get("fetched_at", 0) > hours * 3600
-                 or tuple(cache.get("has_keys", (False, False))) != has_keys
+                 or tuple(cache.get("has_keys", ())) != has_keys
                  or cache.get("version") != CACHE_VERSION)
         if stale:
             cache = collect(config, cache if (cache or {}).get("version") == CACHE_VERSION else None)
@@ -205,6 +216,8 @@ def build(cache: dict, today: date | None = None) -> dict:
             fc = next((d for d, _ in raw[sid] if _q_last_day(d) > today), None)
             put(sid, raw[sid], {**meta, "forecast_from": fc}, [sid])
 
+    realestate = build_unsold(raw, sample_ids, cache.get("kosis"))
+
     errors = cache.get("errors", [])
     n_sample = sum(1 for v in out.values() if v["sample"])
     mode = "sample" if n_sample == len(out) else ("mixed" if n_sample else "live")
@@ -213,7 +226,50 @@ def build(cache: dict, today: date | None = None) -> dict:
         "mode": mode,
         "errors": errors,
         "series": out,
+        "realestate": realestate,
     }
+
+
+def _pack(points) -> list:
+    """[(YYYY-MM-01, 값)] → [1986.01 기준 시작월번호, [값...]] (KB 부동산 자료와 같은 모양)."""
+    idx = {(int(d[:4]) - 1986) * 12 + int(d[5:7]) - 1: v for d, v in points}
+    lo, hi = min(idx), max(idx)
+    return [lo, [idx.get(m) for m in range(lo, hi + 1)]]
+
+
+def build_unsold(raw: dict, sample_ids: set, kosis_data: dict | None = None) -> dict:
+    """미분양 (부동산 탭용).
+
+    KOSIS 자료가 있으면 그것(2000~, 시·군·구, 준공 후 미분양 포함)을 쓰고,
+    없으면 ECOS(2007~, 시·도)로 대신한다. ECOS 쪽 광주는 '전남광주'(2026.07~)를 이어 붙인다.
+    """
+    if kosis_data and kosis_data.get("unsold"):
+        src = "국토교통부 미분양주택현황 (통계청 KOSIS)"
+        return {
+            "unsold": {"meta": {"name": "미분양", "unit": "호", "source": src}, "data": kosis_data["unsold"],
+                       "annual_until": "2006-12"},   # 2000~2006은 매년 12월 값만, 2007~ 매달
+            "unsold_done": {"meta": {"name": "준공후미분양", "unit": "호", "source": src},
+                            "data": kosis_data.get("unsold_done", {})},
+        }
+    data, joined = {}, None
+    for code, key in UNSOLD_REGIONS.items():
+        pts = raw.get(f"unsold_{code}") or []
+        if key == "전남광주" or not pts:
+            continue
+        pts = list(pts)
+        if key == "광주광역시":
+            extra = [p for p in raw.get("unsold_I410T") or [] if p[0] > pts[-1][0]]
+            if extra:
+                joined = extra[0][0][:7]
+                pts += extra
+        data[key] = _pack(pts)
+    return {"unsold": {
+        "meta": {"name": "미분양", "unit": "호", "source": "국토교통부 미분양주택현황 (한국은행 ECOS)"},
+        "data": data,
+        "sample": any(f"unsold_{c}" in sample_ids for c in UNSOLD_REGIONS),
+        "joined": {"광주광역시": {"from": "전남광주(광주+전남)", "since": joined}} if joined else {},
+        "ended": {"전라남도": "2026.06 이후로는 광주와 합친 '전남광주'로만 발표되어 전라남도 단독 값이 없습니다."},
+    }}
 
 
 def _q_last_day(d: str) -> date:
